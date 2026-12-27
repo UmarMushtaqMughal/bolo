@@ -1,0 +1,19 @@
+[package]
+name = "bolo-runtime"
+description = "Runs Bolo's background work: speech, language model, dictation, files and meetings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+bolo-audio.workspace = true
+bolo-core.workspace = true
+bolo-engine.workspace = true
+bolo-platform.workspace = true
+cpal = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

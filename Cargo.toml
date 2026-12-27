@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bolo-app",
+    "crates/bolo-audio",
+    "crates/bolo-cli",
+    "crates/bolo-core",
+    "crates/bolo-engine",
+    "crates/bolo-platform",
+    "crates/bolo-runtime",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+authors = ["Rana Talha Khalid"]
+repository = "https://github.com/therajpoots/bolo"
+
+[workspace.dependencies]
+bolo-audio = { path = "crates/bolo-audio" }
+bolo-core = { path = "crates/bolo-core" }
+bolo-engine = { path = "crates/bolo-engine" }
+bolo-platform = { path = "crates/bolo-platform" }
+bolo-runtime = { path = "crates/bolo-runtime" }
+anyhow = "1"
+hound = "3.5"
+libloading = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# One profile for everything keeps `target/` small. Debug info is off because
+# a Tauri debug build otherwise needs several gigabytes.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+debug = 0
+strip = true
+opt-level = 3
+codegen-units = 8
+incremental = false

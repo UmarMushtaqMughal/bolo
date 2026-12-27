@@ -1,0 +1,169 @@
+/* Shared by the main window and the overlay.
+   Colours come from the app's mark: teal bowl, cream stroke, marigold dot. */
+
+:root {
+  color-scheme: light dark;
+
+  --ink: light-dark(#0e2a2b, #f4f1e8);
+  --ink-soft: light-dark(rgb(14 42 43 / 74%), rgb(244 241 232 / 72%));
+  --ink-faint: light-dark(rgb(14 42 43 / 58%), rgb(244 241 232 / 54%));
+
+  --marigold: #ffb22c;
+  --on-marigold: #251800;
+  --marigold-text: light-dark(#8a5200, #ffc45c);
+  --teal: light-dark(#0b7667, #63d2bc);
+  --alert: light-dark(#b3331b, #ff9e87);
+
+  /* Behind everything; also in windows.rs. */
+  --solid: light-dark(#e6eeeb, #10201f);
+
+  --sheet: light-dark(rgb(255 255 255 / 52%), rgb(255 255 255 / 5.5%));
+  --sheet-raised: light-dark(rgb(255 255 255 / 74%), rgb(255 255 255 / 10%));
+  --sheet-sunken: light-dark(rgb(14 42 43 / 5%), rgb(0 0 0 / 20%));
+  --sheet-hover: light-dark(rgb(255 255 255 / 66%), rgb(255 255 255 / 8.5%));
+  --edge: light-dark(rgb(14 42 43 / 11%), rgb(255 255 255 / 11%));
+  /* Glass catches light along its upper edge. */
+  --glint: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 26%));
+  --lift: light-dark(
+    0 10px 30px -14px rgb(14 42 43 / 28%),
+    0 14px 36px -16px rgb(0 0 0 / 62%)
+  );
+
+  --text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  --urdu: "Jameel Noori Nastaleeq", "Noto Nastaliq Urdu", "Urdu Typesetting", "Segoe UI", serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --quick: 140ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+}
+
+body {
+  color: var(--ink);
+  font: 400 14px/1.5 var(--text);
+  overflow: hidden;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:lang(ur) {
+  font-family: var(--urdu);
+}
+
+p,
+h1,
+h2,
+h3,
+ul,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+/* The mark: the letter be as a bowl with its dot, and sound rising from it.
+   --level (0 to 1) lights the arcs one after the other. */
+.mark {
+  --level: 0;
+  display: block;
+  overflow: visible;
+}
+
+.mark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.mark .arc {
+  opacity: 0.16;
+  transition: opacity 90ms linear;
+}
+
+.mark .dot {
+  fill: var(--marigold);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(calc(1 + var(--level) * 0.45));
+}
+
+.mark[data-state="listening"] .arc-1 {
+  opacity: clamp(0.18, calc((var(--level) - 0.04) * 6), 1);
+}
+
+.mark[data-state="listening"] .arc-2 {
+  opacity: clamp(0.14, calc((var(--level) - 0.3) * 5), 1);
+}
+
+.mark[data-state="listening"] .arc-3 {
+  opacity: clamp(0.1, calc((var(--level) - 0.58) * 5), 1);
+}
+
+.mark[data-state="working"] .arc {
+  animation: rise 1.05s ease-in-out infinite;
+}
+
+.mark[data-state="working"] .arc-2 {
+  animation-delay: 0.14s;
+}
+
+.mark[data-state="working"] .arc-3 {
+  animation-delay: 0.28s;
+}
+
+.mark[data-state="problem"] .dot {
+  fill: var(--alert);
+}
+
+@keyframes rise {
+  0%,
+  70%,
+  100% {
+    opacity: 0.14;
+  }
+  30% {
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .mark[data-state="working"] .arc {
+    opacity: 0.6;
+  }
+}

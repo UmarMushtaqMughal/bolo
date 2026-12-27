@@ -1,0 +1,308 @@
+//! The only place in Bolo that opens network connections.
+//!
+//! The rule is enforced where a socket is about to be opened, not where a URL
+//! is written down: the host name is resolved here and every resulting address
+//! must be allowed. A name that points somewhere else, a redirect or a proxy
+//! variable in the environment therefore cannot get around it.
+
+use std::fmt;
+use std::net::{IpAddr, Ipv6Addr};
+use std::time::Duration;
+
+use ureq::config::Config as HttpConfig;
+use ureq::http::Uri;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::Agent;
+
+/// How far a connection may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// This computer. The default for everything.
+    Loopback,
+    /// Private address ranges as well, once the user has allowed it.
+    LocalNetwork,
+    /// The model and engine hosts, only while a download the user started runs.
+    Downloads,
+}
+
+/// Hosts a download may use, including the storage they redirect to.
+const DOWNLOAD_HOSTS: &[&str] = &[
+    "huggingface.co",
+    ".huggingface.co",
+    ".hf.co",
+    "github.com",
+    ".githubusercontent.com",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    pub host: String,
+    pub reach: Reach,
+}
+
+impl fmt::Display for Blocked {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let host = &self.host;
+        match self.reach {
+            Reach::Loopback => write!(
+                formatter,
+                "Blocked a connection to {host}. Bolo only talks to this computer. To use a server \
+                 on your own network, turn on \"Allow local network\" in Settings."
+            ),
+            Reach::LocalNetwork => write!(
+                formatter,
+                "Blocked a connection to {host}. Only private network addresses are allowed, never \
+                 the internet."
+            ),
+            Reach::Downloads => write!(
+                formatter,
+                "Blocked a download from {host}. Models come from huggingface.co and engines from \
+                 github.com only."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Blocked {}
+
+impl Reach {
+    /// Checked before the name is looked up, so a blocked name never even
+    /// reaches a DNS server.
+    fn check_host(self, host: &str) -> Result<(), Blocked> {
+        let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        let allowed = match self {
+            Self::Loopback => host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| self.allows(ip)),
+            Self::LocalNetwork => host.parse::<IpAddr>().map_or(true, |ip| self.allows(ip)),
+            Self::Downloads => DOWNLOAD_HOSTS.iter().any(|known| match known.strip_prefix('.') {
+                Some(_) => host.ends_with(known),
+                None => host == *known,
+            }),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(Blocked { host, reach: self })
+        }
+    }
+
+    fn allows(self, address: IpAddr) -> bool {
+        // An IPv4 address can be written as IPv6; judge what it really is.
+        let address = address.to_canonical();
+        match self {
+            Self::Loopback => address.is_loopback(),
+            Self::LocalNetwork => address.is_loopback() || is_private(address),
+            // The host list decides; a public host must not lead back inside.
+            Self::Downloads => !address.is_loopback() && !is_private(address),
+        }
+    }
+}
+
+fn is_private(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => is_unique_local(v6) || (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+fn is_unique_local(address: Ipv6Addr) -> bool {
+    (address.segments()[0] & 0xfe00) == 0xfc00
+}
+
+#[derive(Debug)]
+struct GuardedResolver {
+    reach: Reach,
+    system: DefaultResolver,
+}
+
+impl Resolver for GuardedResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &HttpConfig,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let host = uri.host().unwrap_or_default();
+        self.reach
+            .check_host(host)
+            .map_err(|blocked| ureq::Error::Other(Box::new(blocked)))?;
+        let addresses = self.system.resolve(uri, config, timeout)?;
+        if addresses.iter().all(|address| self.reach.allows(address.ip())) {
+            Ok(addresses)
+        } else {
+            Err(ureq::Error::Other(Box::new(Blocked {
+                host: host.to_owned(),
+                reach: self.reach,
+            })))
+        }
+    }
+}
+
+/// An HTTP client that can only reach what `reach` allows.
+pub fn client(reach: Reach, total_timeout: Option<Duration>) -> Agent {
+    let downloading = reach == Reach::Downloads;
+    let config = Agent::config_builder()
+        // HTTP_PROXY would send local requests to another machine.
+        .proxy(None)
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .https_only(downloading)
+        .max_redirects(if downloading { 6 } else { 0 })
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(if downloading { 30 } else { 3 })))
+        .timeout_global(total_timeout)
+        // A stalled download is retried instead of hanging forever.
+        .timeout_per_read(downloading.then_some(Duration::from_secs(45)))
+        .user_agent(concat!("bolo/", env!("CARGO_PKG_VERSION")))
+        .build();
+    Agent::with_parts(
+        config,
+        DefaultConnector::default(),
+        GuardedResolver {
+            reach,
+            system: DefaultResolver::default(),
+        },
+    )
+}
+
+/// The policy's own message when that is why a request failed.
+pub fn blocked_reason(error: &ureq::Error) -> Option<&Blocked> {
+    match error {
+        ureq::Error::Other(inner) => inner.downcast_ref::<Blocked>(),
+        _ => None,
+    }
+}
+
+/// Check an endpoint before it is saved, without connecting to it.
+pub fn check_url(url: &str, reach: Reach) -> Result<(), String> {
+    let uri: Uri = url
+        .parse()
+        .map_err(|_| format!("\"{url}\" is not a valid address."))?;
+    if !matches!(uri.scheme_str(), Some("http" | "https")) {
+        return Err(format!("\"{url}\" must start with http:// or https://."));
+    }
+    let host = uri.host().ok_or_else(|| format!("\"{url}\" has no host name."))?;
+    reach.check_host(host).map_err(|blocked| blocked.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    fn get(reach: Reach, url: &str) -> Result<u16, ureq::Error> {
+        client(reach, Some(Duration::from_secs(5)))
+            .get(url)
+            .call()
+            .map(|response| response.status().as_u16())
+    }
+
+    /// Answers one request with `response` and returns its address.
+    fn serve_once(response: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{address}/")
+    }
+
+    #[test]
+    fn addresses_are_classified() {
+        for address in ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1"] {
+            assert!(Reach::Loopback.allows(ip(address)), "{address}");
+        }
+        for address in ["8.8.8.8", "192.168.1.5", "0.0.0.0", "::", "::ffff:8.8.8.8"] {
+            assert!(!Reach::Loopback.allows(ip(address)), "{address}");
+        }
+        for address in [
+            "10.0.0.2",
+            "172.16.4.4",
+            "192.168.1.5",
+            "169.254.1.1",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            assert!(Reach::LocalNetwork.allows(ip(address)), "{address}");
+        }
+        for address in ["8.8.8.8", "172.32.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
+            assert!(!Reach::LocalNetwork.allows(ip(address)), "{address}");
+        }
+    }
+
+    #[test]
+    fn public_hosts_are_refused_before_any_lookup() {
+        for url in [
+            "https://api.openai.com/v1",
+            "http://example.com/",
+            "http://8.8.8.8/",
+        ] {
+            let error = get(Reach::Loopback, url).unwrap_err();
+            let blocked = blocked_reason(&error).unwrap_or_else(|| panic!("{url}: {error}"));
+            assert!(blocked.to_string().contains("only talks to this computer"));
+        }
+        assert!(blocked_reason(&get(Reach::LocalNetwork, "http://8.8.8.8/").unwrap_err()).is_some());
+    }
+
+    #[test]
+    fn lookalike_download_hosts_are_refused() {
+        for host in [
+            "huggingface.co.evil.example",
+            "evilhuggingface.co",
+            "raw.githubusercontent.com.evil.example",
+        ] {
+            assert!(Reach::Downloads.check_host(host).is_err(), "{host}");
+        }
+        for host in [
+            "huggingface.co",
+            "cdn-lfs.hf.co",
+            "release-assets.githubusercontent.com",
+        ] {
+            assert!(Reach::Downloads.check_host(host).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn local_servers_work() {
+        let url = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(get(Reach::Loopback, &url).unwrap(), 200);
+    }
+
+    #[test]
+    fn a_local_server_cannot_redirect_to_the_internet() {
+        let url = serve_once(
+            "HTTP/1.1 302 Found\r\nLocation: http://example.com/\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n",
+        );
+        assert_eq!(
+            get(Reach::Loopback, &url).unwrap(),
+            302,
+            "the redirect is not followed"
+        );
+    }
+
+    #[test]
+    fn endpoints_are_checked_when_saved() {
+        assert!(check_url("http://localhost:11434", Reach::Loopback).is_ok());
+        assert!(check_url("http://[::1]:8080", Reach::Loopback).is_ok());
+        assert!(check_url("http://192.168.1.20:11434", Reach::Loopback).is_err());
+        assert!(check_url("http://192.168.1.20:11434", Reach::LocalNetwork).is_ok());
+        assert!(check_url("https://api.openai.com", Reach::Loopback).is_err());
+        assert!(check_url("ftp://localhost", Reach::Loopback).is_err());
+        assert!(check_url("not a url", Reach::Loopback).is_err());
+    }
+}

@@ -1,0 +1,97 @@
+# How Bolo is built
+
+Bolo is one Rust workspace that produces two programs: `bolo` (the desktop app) and `bolo-cli` (the
+same features without a window, plus diagnostics).
+
+## Processes
+
+```
+bolo                     window, tray, shortcut, orb, dictation, history
+├── bolo --speech-worker     live dictation          (transcribe.cpp, GPU or CPU)
+├── bolo --speech-worker     files and meetings      (low priority, only while needed)
+├── llama-server             rewriting and notes     (llama.cpp, own port and key, 127.0.0.1)
+└── WebView2 / WKWebView     draws the window
+```
+
+Speech recognition and the language model never run inside the app itself. If a model crashes or
+runs out of memory, the app survives, says so and tries again on the CPU. Unloading a model means
+ending its process, which returns every byte.
+
+Files and meetings use their own worker at low priority and pause while you dictate, so a two-hour
+recording never delays a sentence.
+
+## One dictation
+
+1. The key goes down. After 160 ms it counts as *held*; a tap or a key combination never opens the
+   microphone. If the microphone is still open from the last dictation, sound is kept from the very
+   first moment.
+2. The orb drops from the top of the screen. Audio goes to the speech worker every 100 ms, where a
+   small voice detector marks speech.
+3. In every pause the worker transcribes ahead ("draft"). If nothing more is said, the draft is
+   already the answer when the key is released. Long speech is finalised at pauses on the way.
+4. Key up: the last piece is transcribed.
+5. Unless the mode is Raw, the text goes to the language model. The reply is compared with what was
+   said (see below). Model missing, slow or wrong: the exact words are used.
+6. The text is pasted at the cursor and the clipboard is put back.
+7. The result is stored in SQLite.
+
+One thread owns the state of a dictation and reacts to messages, so there are no locks to get wrong.
+
+## Not making things up
+
+Small models answer questions instead of writing them down, translate, or add facts. Three layers
+prevent that (`crates/bolo-core/src/guard.rs`):
+
+- Transcripts are passed as data between tags, with worked examples, at temperature 0.
+- *Fix* modes may not add, drop or translate words. Roman Urdu has no fixed spelling, so words are
+  compared by their consonants: `waqt` equals `vakt`, `nahi` equals `nahin`. Exchanged particles
+  (`ko` for `ki`) are put back.
+- *Rewrite* modes may change the wording, but not contain numbers, links or addresses nobody said.
+  If the reply contains words from the prompt's examples that were not spoken, the model is asked
+  again without examples.
+
+If a check fails, you get your exact words and a short explanation.
+
+## Crates
+
+| Crate | What it does |
+|---|---|
+| `bolo-core` | Settings, modes, vocabulary, prompts, the guard, language-model client, history (SQLite with full-text search), exports, model catalogue, downloads, network policy. No operating-system code. |
+| `bolo-audio` | Microphone and system sound, resampling, decoding files, crash-safe recordings |
+| `bolo-engine` | Loads the transcribe.cpp library at run time, cuts speech into pieces, worker protocol |
+| `bolo-platform` | Everything that differs between systems, behind one trait (`Desktop`) |
+| `bolo-runtime` | Puts it together: dictation, language service, file queue, meetings, setup |
+| `bolo-app` | Windows, tray, commands for the pages in `ui/` |
+| `bolo-cli` | Command line and smoke tests |
+
+The interface in `ui/` is plain HTML, CSS and JavaScript without a build step. Serve the folder with
+any static web server to work on it with sample data; see the first lines of
+`ui/scripts/preview.js`.
+
+## Platform adapters
+
+| | Windows 10/11 | macOS (Apple Silicon) | Linux (X11) |
+|---|---|---|---|
+| Key to hold | any modifier, Caps Lock or function key | function key or combination | function key or combination |
+| Insert text | clipboard + `SendInput`, or typing | clipboard + Cmd+V, or typing | clipboard + Ctrl+V, or typing |
+| Clipboard restore | all formats | text | text |
+| Selected text | UI Automation, then Ctrl+Insert | Cmd+C | Ctrl+C |
+| System sound in meetings | WASAPI loopback | Core Audio tap (14.6+) | PulseAudio/PipeWire monitor |
+| Speech and language engine | CPU, Vulkan | Metal | CPU, Vulkan |
+| Network lock by the system | job object | no | no |
+| Tested on a real desktop | yes | **no**, compiled only | **no**, compiled only |
+
+## Choices worth explaining
+
+- **transcribe.cpp instead of whisper.cpp or faster-whisper.** One 18 MB library runs Whisper,
+  Parakeet, voice detection and speaker detection on any GPU. The CUDA build of whisper.cpp is
+  735 MB, and faster-whisper needs Python.
+- **A shorter window for Whisper.** Whisper always computes 30 seconds, even for three words.
+  Dictation uses a 15-second window by changing eight bytes in the model's header
+  (`crates/bolo-engine/src/gguf.rs`). That halves the wait at no loss for clean speech; see
+  [BENCHMARKS.md](BENCHMARKS.md).
+- **Cuts at pauses.** Whisper tends to stop at a long pause and leave out what follows. Pieces end at
+  long pauses, and a file's transcript is checked against the voice detector: if the model stopped
+  early, the rest is transcribed again.
+- **The glass.** Windows replaces its own blur with a flat colour whenever it likes. Bolo paints the
+  glass from a tiny copy of the wallpaper instead, toned so that text always stays readable.

@@ -1,0 +1,174 @@
+//! Everything Bolo needs from the desktop, behind one trait.
+//!
+//! | | Windows | macOS | Linux |
+//! |---|---|---|---|
+//! | Shortcuts | `RegisterHotKey`, key hook for a lone modifier | Carbon hot keys | X11 grabs |
+//! | Insert text | clipboard + `SendInput` | clipboard + CGEvent | clipboard + XTest |
+//! | Selected text | UI Automation, then Ctrl+C | Cmd+C | Ctrl+C |
+//! | Permissions | privacy registry, elevation | shown as instructions | shown as instructions |
+//!
+//! Windows is the complete, tested adapter. The other one is portable and is
+//! compiled in CI, but has not been exercised on real desktops yet.
+
+mod shortcut;
+
+#[cfg(not(windows))]
+mod portable;
+#[cfg(windows)]
+mod windows;
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use bolo_core::config::{InsertMethod, PasteKeys};
+use serde::Serialize;
+
+#[cfg(not(windows))]
+pub use portable::{Hotkeys, PortableDesktop as NativeDesktop};
+pub use shortcut::{Modifiers, Shortcut};
+#[cfg(windows)]
+pub use windows::{Hotkeys, WindowsDesktop as NativeDesktop};
+
+#[cfg(windows)]
+pub use windows::overlay;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlatformError {
+    #[error("\"{0}\" cannot be used as a shortcut. Combine a key with Ctrl, Alt, Shift or Win, or use a function key.")]
+    BadShortcut(String),
+    #[error("Another app already uses {0}. Choose a different shortcut in Settings.")]
+    ShortcutTaken(String),
+    #[error("{app} runs as administrator, and Windows does not let other apps type into it. Your text is on the clipboard: press Ctrl+V.")]
+    ElevatedTarget { app: String },
+    #[error("The clipboard is locked by another app. Try again in a moment.")]
+    ClipboardBusy,
+    #[error("{0}")]
+    Other(String),
+}
+
+pub type Result<T> = std::result::Result<T, PlatformError>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    Dictate,
+    NextMode,
+    PasteLast,
+    /// Escape, bound only while recording.
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyEvent {
+    Pressed(Action),
+    Released(Action),
+    /// The lone modifier turned out to be part of a normal key combination.
+    Interrupted(Action),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppInfo {
+    /// Executable file name, such as `slack.exe`.
+    pub executable: String,
+    pub title: String,
+    pub elevated: bool,
+    /// Bolo's main window.
+    pub is_bolo: bool,
+    /// Left, top, width and height in physical pixels.
+    pub bounds: (i32, i32, i32, i32),
+}
+
+/// One TCP socket of some process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub local: SocketAddr,
+    /// `None` for a socket that waits for connections.
+    pub remote: Option<SocketAddr>,
+    pub process: u32,
+}
+
+impl Connection {
+    /// Both ends are on this computer. A listener counts only if nobody else
+    /// can reach it.
+    pub fn stays_on_this_computer(&self) -> bool {
+        let local = self.local.ip().to_canonical();
+        match self.remote {
+            Some(remote) => remote.ip().to_canonical().is_loopback(),
+            None => local.is_loopback(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct InsertOptions {
+    pub method: InsertMethod,
+    pub keys: PasteKeys,
+    pub restore_clipboard: bool,
+    pub restore_delay: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionState {
+    Granted,
+    Denied,
+    /// The system does not say; the text explains how to check.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Permission {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub state: PermissionState,
+    pub explanation: String,
+    /// The system page can be opened with [`Desktop::open_permission_settings`].
+    pub has_settings: bool,
+}
+
+pub trait Desktop: Send + Sync {
+    fn foreground_app(&self) -> Option<AppInfo>;
+
+    /// Put `text` into the focused app.
+    fn insert(&self, text: &str, options: &InsertOptions) -> Result<()>;
+
+    /// Text selected in the focused app. The clipboard is left as it was.
+    fn selected_text(&self) -> Result<Option<String>>;
+
+    fn clipboard_text(&self) -> Option<String>;
+
+    /// Leave `text` on the clipboard.
+    fn copy(&self, text: &str) -> Result<()>;
+
+    fn permissions(&self) -> Vec<Permission>;
+
+    fn open_permission_settings(&self, id: &str);
+
+    /// Make sure a helper process ends when Bolo does, even after a crash, and
+    /// never reaches other computers.
+    fn adopt(&self, process_id: u32);
+
+    /// Have the system itself stop this process and everything it starts from
+    /// sending anything to other computers. Returns whether it does.
+    fn close_network(&self, _closed: bool) -> bool {
+        false
+    }
+
+    fn set_start_with_system(&self, enabled: bool) -> Result<()>;
+
+    /// Show a file in the system's file manager.
+    fn reveal(&self, path: &std::path::Path);
+
+    /// Every TCP socket on this computer, or `None` if the system does not say
+    /// which process it belongs to.
+    fn connections(&self) -> Option<Vec<Connection>>;
+
+    /// The desktop wallpaper scaled to a few pixels, as rows of red, green and
+    /// blue. `None` when there is none or the system blurs windows by itself.
+    fn wallpaper(&self, _width: u32, _height: u32) -> Option<Vec<[u8; 3]>> {
+        None
+    }
+}
+
+pub fn desktop() -> NativeDesktop {
+    NativeDesktop
+}

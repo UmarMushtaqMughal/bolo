@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Bolo status</title>
+    <link rel="stylesheet" href="styles/base.css" />
+    <link rel="stylesheet" href="styles/overlay.css" />
+  </head>
+  <body>
+    <div class="island" id="island" role="status" aria-live="polite">
+      <span class="beam" aria-hidden="true"></span>
+      <canvas class="orb" id="orb" aria-hidden="true"></canvas>
+      <p class="caption" id="caption" dir="auto"></p>
+    </div>
+    <script type="module" src="scripts/overlay.js"></script>
+  </body>
+</html>

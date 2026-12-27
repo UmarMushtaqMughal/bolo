@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bolo</title>
+    <link rel="stylesheet" href="styles/base.css" />
+    <link rel="stylesheet" href="styles/app.css" />
+  </head>
+  <body>
+    <div class="wallpaper" id="wallpaper" aria-hidden="true"></div>
+    <div class="ambient" aria-hidden="true"></div>
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="window-buttons" id="window-buttons"></div>
+    </header>
+    <div class="shell">
+      <nav class="rail" aria-label="Main">
+        <div class="brand" data-tauri-drag-region>
+          <span id="brand-mark"></span>
+          <span class="brand-name">Bolo</span>
+          <span class="brand-urdu" lang="ur" dir="rtl">بولو</span>
+        </div>
+        <ul id="navigation"></ul>
+        <div class="rail-status" id="rail-status" aria-live="polite"></div>
+      </nav>
+      <main id="page" tabindex="-1"></main>
+    </div>
+    <div class="drop-hint" id="drop-hint" hidden>
+      <p>Drop to transcribe</p>
+    </div>
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+    <dialog id="dialog"></dialog>
+    <script type="module" src="scripts/app.js"></script>
+  </body>
+</html>

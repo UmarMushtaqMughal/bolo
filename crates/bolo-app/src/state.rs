@@ -1,0 +1,356 @@
+//! Everything the windows and commands share.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+
+use bolo_core::catalog::{self, Component};
+use bolo_core::hardware::{self, Hardware};
+use bolo_core::history::History;
+use bolo_core::net::{self, Reach};
+use bolo_core::{Config, Paths};
+use bolo_platform::{Action, Desktop, Hotkeys, Shortcut};
+use bolo_runtime::dictation::{Dictation, Services, Stage, Update};
+use bolo_runtime::files::FileQueue;
+use bolo_runtime::language::LanguageService;
+use bolo_runtime::Launcher;
+use tauri::{AppHandle, Emitter};
+
+use crate::meetings::Meetings;
+use crate::{tray, windows};
+
+type Failure = Box<dyn std::error::Error>;
+
+pub struct AppState {
+    pub app: AppHandle,
+    pub paths: Paths,
+    pub desktop: Arc<dyn Desktop>,
+    pub launcher: Launcher,
+    pub history: Arc<Mutex<History>>,
+    pub language: LanguageService,
+    pub files: FileQueue,
+    pub meetings: Meetings,
+    config: Arc<RwLock<Config>>,
+    hardware: Mutex<Hardware>,
+    dictation: OnceLock<Dictation>,
+    hotkeys: Mutex<Option<Hotkeys>>,
+    /// Shown until the user has dealt with them.
+    config_problem: Mutex<Option<String>>,
+    shortcut_problem: Mutex<Option<String>>,
+    /// Set to stop the download that is running.
+    pub cancel_install: Arc<AtomicBool>,
+    pub installing: AtomicBool,
+    /// Whether the system itself keeps Bolo off the network right now.
+    pub network_closed: AtomicBool,
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl AppState {
+    pub fn start(app: &AppHandle) -> Result<Arc<Self>, Failure> {
+        let paths = Paths::discover();
+        std::fs::create_dir_all(paths.root())?;
+        let loaded = Config::load(&paths.config());
+        let launcher = Launcher::this_program()?;
+        let desktop: Arc<dyn Desktop> = Arc::new(bolo_platform::desktop());
+        let hardware = Hardware::detect(paths.root(), &[]);
+        // A damaged history must not keep Bolo from starting.
+        let mut problem = loaded.problem;
+        let history = History::open(&paths.history()).or_else(|error| {
+            let kept = paths.history().with_extension("damaged.db");
+            let _ = std::fs::rename(paths.history(), &kept);
+            problem = Some(format!(
+                "The history could not be opened ({error}). It was set aside as {}.",
+                kept.display()
+            ));
+            History::open(&paths.history())
+        })?;
+        let history = Arc::new(Mutex::new(history));
+        let config = Arc::new(RwLock::new(loaded.config));
+
+        let language = {
+            let app = app.clone();
+            LanguageService::new(
+                launcher.clone(),
+                paths.clone(),
+                Arc::clone(&desktop),
+                hardware.clone(),
+                move |status| {
+                    let _ = app.emit("language", status);
+                },
+            )
+        };
+        let files = {
+            let app = app.clone();
+            FileQueue::new(
+                launcher.clone(),
+                paths.clone(),
+                Arc::clone(&config),
+                hardware.clone(),
+                Arc::clone(&history),
+                move |jobs| {
+                    let _ = app.emit("jobs", jobs);
+                },
+            )
+        };
+        let state = Arc::new(Self {
+            app: app.clone(),
+            paths,
+            desktop,
+            launcher,
+            history,
+            language,
+            files,
+            meetings: Meetings::default(),
+            config,
+            hardware: Mutex::new(hardware),
+            dictation: OnceLock::new(),
+            hotkeys: Mutex::new(None),
+            config_problem: Mutex::new(problem),
+            shortcut_problem: Mutex::new(None),
+            cancel_install: Arc::default(),
+            installing: AtomicBool::new(false),
+            network_closed: AtomicBool::new(false),
+        });
+        // Before anything else is started, so that everything inherits it.
+        state.guard_network();
+
+        let observer = Arc::downgrade(&state);
+        let canceller = Arc::downgrade(&state);
+        let dictation = Dictation::start(
+            Services {
+                config: Arc::clone(&state.config),
+                paths: state.paths.clone(),
+                launcher: state.launcher.clone(),
+                desktop: Arc::clone(&state.desktop),
+                language: state.language.clone(),
+                history: Arc::clone(&state.history),
+            },
+            move |update| {
+                if let Some(state) = observer.upgrade() {
+                    state.on_dictation(&update);
+                }
+            },
+            move |wanted| {
+                if let Some(state) = canceller.upgrade() {
+                    if let Some(hotkeys) = lock(&state.hotkeys).as_ref() {
+                        let _ = hotkeys.bind(Action::Cancel, wanted.then(crate::escape));
+                    }
+                }
+            },
+        );
+        let _ = state.dictation.set(dictation);
+        Ok(state)
+    }
+
+    pub fn dictation(&self) -> &Dictation {
+        self.dictation.get().expect("set before the state is shared")
+    }
+
+    pub fn config(&self) -> Config {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn hardware(&self) -> Hardware {
+        lock(&self.hardware).clone()
+    }
+
+    /// Runs on the dictation thread, so nothing here may wait for a window.
+    fn on_dictation(self: &Arc<Self>, update: &Update) {
+        let _ = self.app.emit("dictation", update);
+        if let Update::Stage { stage, message, .. } = update {
+            // Files and meetings step aside while the user is waiting for text.
+            let busy = matches!(stage, Stage::Starting | Stage::Recording | Stage::Transcribing);
+            self.files.set_paused(busy);
+            self.meetings.set_paused(busy);
+            let (state, stage, has_message) = (Arc::clone(self), *stage, !message.is_empty());
+            let _ = self.app.run_on_main_thread(move || {
+                windows::update_overlay(&state, stage, has_message);
+                tray::show_stage(&state.app, stage);
+            });
+        }
+    }
+
+    /// Close the network for all of Bolo. It opens only while the user downloads
+    /// a model, or after allowing the local network, and then only for this
+    /// process: the helpers stay locked in.
+    pub fn guard_network(&self) {
+        let open = self.installing.load(Ordering::SeqCst) || self.config().network.allow_lan;
+        if open {
+            self.adopt_helpers();
+        }
+        let enforced = self.desktop.close_network(!open);
+        self.network_closed.store(enforced && !open, Ordering::SeqCst);
+    }
+
+    /// This includes the browser engine, which starts processes of its own.
+    pub fn adopt_helpers(&self) {
+        for process in hardware::process_tree().into_iter().skip(1) {
+            self.desktop.adopt(process);
+        }
+    }
+
+    /// Look for GPUs and load the models without holding up the window.
+    pub fn load_in_background(self: &Arc<Self>) {
+        let state = Arc::clone(self);
+        std::thread::spawn(move || {
+            state.adopt_helpers();
+            state.detect_hardware();
+            state.dictation().settings_changed(state.hardware());
+            let _ = state.app.emit("hardware", state.hardware());
+        });
+    }
+
+    pub fn detect_hardware(&self) {
+        let devices = catalog::engine(Component::Speech)
+            .filter(|engine| engine.installed(&self.paths).is_some())
+            .map(|engine| self.launcher.devices(&engine.folder(&self.paths)))
+            .unwrap_or_default();
+        let hardware = Hardware::detect(self.paths.root(), &devices);
+        self.files.set_hardware(hardware.clone());
+        *lock(&self.hardware) = hardware;
+    }
+
+    /// Check, store and apply new settings. Problems come back as a sentence.
+    pub fn save_config(&self, config: Config) -> Result<Config, String> {
+        let config = config.normalized();
+        let reach = if config.network.allow_lan {
+            Reach::LocalNetwork
+        } else {
+            Reach::Loopback
+        };
+        for url in [&config.llm.ollama_url, &config.llm.llama_cpp_url] {
+            net::check_url(url, reach)?;
+        }
+        for shortcut in [
+            &config.hotkeys.dictate,
+            &config.hotkeys.next_mode,
+            &config.hotkeys.paste_last,
+        ] {
+            if !shortcut.trim().is_empty() {
+                Shortcut::parse(shortcut).map_err(|problem| problem.to_string())?;
+            }
+        }
+        let before = self.config();
+        config
+            .save(&self.paths.config())
+            .map_err(|error| format!("Settings could not be saved: {error}"))?;
+        *self
+            .config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = config.clone();
+        // First, so the pages never draw the effects below with old settings.
+        let _ = self.app.emit("config", &config);
+        *lock(&self.config_problem) = None;
+
+        if before.hotkeys != config.hotkeys {
+            self.bind_shortcuts();
+        }
+        if before.network != config.network {
+            self.guard_network();
+        }
+        if before.interface.start_with_system != config.interface.start_with_system {
+            self.desktop
+                .set_start_with_system(config.interface.start_with_system)
+                .map_err(|problem| problem.to_string())?;
+        }
+        if before.interface != config.interface {
+            windows::apply_appearance(&self.app, &config.interface);
+        }
+        self.dictation().settings_changed(self.hardware());
+        tray::refresh(&self.app, &config);
+        Ok(config)
+    }
+
+    pub fn set_mode(&self, id: &str) -> Result<(), String> {
+        let mut config = self.config();
+        if config.mode(id).is_none() {
+            return Err("That mode no longer exists.".into());
+        }
+        config.active_mode = id.to_owned();
+        self.save_config(config).map(|_| ())
+    }
+
+    pub fn next_mode(self: &Arc<Self>) {
+        let config = self.config();
+        let current = config
+            .modes
+            .iter()
+            .position(|mode| mode.id == config.active_mode)
+            .unwrap_or(0);
+        let next = &config.modes[(current + 1) % config.modes.len()];
+        let name = next.name.clone();
+        if self.set_mode(&next.id).is_ok() {
+            let state = Arc::clone(self);
+            let _ = self
+                .app
+                .run_on_main_thread(move || windows::flash_mode(&state, &name));
+        }
+    }
+
+    pub fn set_hotkeys(&self, hotkeys: Hotkeys) {
+        *lock(&self.hotkeys) = Some(hotkeys);
+    }
+
+    pub fn release_shortcuts(&self) {
+        if let Some(hotkeys) = lock(&self.hotkeys).as_ref() {
+            for action in [Action::Dictate, Action::NextMode, Action::PasteLast] {
+                let _ = hotkeys.bind(action, None);
+            }
+        }
+    }
+
+    pub fn bind_shortcuts(&self) {
+        let config = self.config().hotkeys;
+        let mut problems = Vec::new();
+        if let Some(hotkeys) = lock(&self.hotkeys).as_ref() {
+            for (action, text) in [
+                (Action::Dictate, &config.dictate),
+                (Action::NextMode, &config.next_mode),
+                (Action::PasteLast, &config.paste_last),
+            ] {
+                let shortcut = if text.trim().is_empty() {
+                    Ok(None)
+                } else {
+                    Shortcut::parse(text).map(Some)
+                };
+                if let Err(problem) = shortcut.and_then(|shortcut| hotkeys.bind(action, shortcut)) {
+                    problems.push(problem.to_string());
+                }
+            }
+        }
+        *lock(&self.shortcut_problem) = (!problems.is_empty()).then(|| problems.join(" "));
+        let _ = self.app.emit("problems", self.problems());
+    }
+
+    pub fn report_shortcut_problem(&self, problem: String) {
+        *lock(&self.shortcut_problem) = Some(problem);
+        let _ = self.app.emit("problems", self.problems());
+    }
+
+    /// Things the user should know about, in plain sentences.
+    pub fn problems(&self) -> Vec<String> {
+        [&self.config_problem, &self.shortcut_problem]
+            .into_iter()
+            .filter_map(|problem| lock(problem).clone())
+            .collect()
+    }
+
+    pub fn export_folder(&self) -> PathBuf {
+        self.paths.exports()
+    }
+
+    pub fn shutdown(&self) {
+        self.cancel_install.store(true, Ordering::Relaxed);
+        lock(&self.hotkeys).take();
+        self.meetings.shutdown();
+        self.files.shutdown();
+        self.dictation().shutdown();
+        self.language.stop();
+    }
+}

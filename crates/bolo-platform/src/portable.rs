@@ -1,0 +1,255 @@
+//! macOS and Linux (X11). Compiled in CI, not yet tested on real desktops.
+
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use arboard::Clipboard;
+use bolo_core::config::{InsertMethod, PasteKeys};
+use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers as Mods};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+use crate::{
+    Action, AppInfo, Connection, Desktop, HotkeyEvent, InsertOptions, Permission, PermissionState,
+    PlatformError, Result, Shortcut,
+};
+
+fn other(error: impl std::fmt::Display) -> PlatformError {
+    PlatformError::Other(error.to_string())
+}
+
+/// Must be created and used on the main thread on macOS.
+pub struct Hotkeys {
+    manager: GlobalHotKeyManager,
+    bound: Arc<Mutex<Vec<(Action, HotKey)>>>,
+}
+
+impl Hotkeys {
+    pub fn start(on_event: impl Fn(HotkeyEvent) + Send + 'static) -> Result<Self> {
+        let manager = GlobalHotKeyManager::new().map_err(other)?;
+        let bound: Arc<Mutex<Vec<(Action, HotKey)>>> = Arc::default();
+        let known = Arc::clone(&bound);
+        std::thread::spawn(move || {
+            while let Ok(event) = GlobalHotKeyEvent::receiver().recv() {
+                let action = known
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .iter()
+                    .find(|(_, hotkey)| hotkey.id() == event.id())
+                    .map(|(action, _)| *action);
+                if let Some(action) = action {
+                    on_event(match event.state() {
+                        HotKeyState::Pressed => HotkeyEvent::Pressed(action),
+                        HotKeyState::Released => HotkeyEvent::Released(action),
+                    });
+                }
+            }
+        });
+        Ok(Self { manager, bound })
+    }
+
+    pub fn bind(&self, action: Action, shortcut: Option<Shortcut>) -> Result<()> {
+        let mut bound = self.bound.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(index) = bound.iter().position(|(known, _)| *known == action) {
+            let (_, hotkey) = bound.remove(index);
+            self.manager.unregister(hotkey).map_err(other)?;
+        }
+        if let Some(shortcut) = shortcut {
+            let hotkey = hotkey(&shortcut).ok_or_else(|| PlatformError::BadShortcut(shortcut.to_string()))?;
+            self.manager
+                .register(hotkey)
+                .map_err(|_| PlatformError::ShortcutTaken(shortcut.to_string()))?;
+            bound.push((action, hotkey));
+        }
+        Ok(())
+    }
+}
+
+fn hotkey(shortcut: &Shortcut) -> Option<HotKey> {
+    let Shortcut::Combination { modifiers, key } = shortcut else {
+        // Lone modifiers need a system-wide event tap, which is Windows-only here.
+        return None;
+    };
+    let mut flags = Mods::empty();
+    flags.set(Mods::CONTROL, modifiers.ctrl);
+    flags.set(Mods::ALT, modifiers.alt);
+    flags.set(Mods::SHIFT, modifiers.shift);
+    flags.set(Mods::SUPER, modifiers.meta);
+    let code_name = match key.as_str() {
+        ";" => "Semicolon".to_owned(),
+        "=" => "Equal".to_owned(),
+        "," => "Comma".to_owned(),
+        "-" => "Minus".to_owned(),
+        "." => "Period".to_owned(),
+        "/" => "Slash".to_owned(),
+        "`" => "Backquote".to_owned(),
+        "[" => "BracketLeft".to_owned(),
+        "\\" => "Backslash".to_owned(),
+        "]" => "BracketRight".to_owned(),
+        "'" => "Quote".to_owned(),
+        "Up" | "Down" | "Left" | "Right" => format!("Arrow{key}"),
+        name if name.len() == 1 && name.chars().all(|c| c.is_ascii_digit()) => format!("Digit{name}"),
+        name if name.len() == 1 => format!("Key{name}"),
+        name => name.to_owned(),
+    };
+    let code: Code = code_name.parse().ok()?;
+    Some(HotKey::new(Some(flags), code))
+}
+
+#[derive(Debug, Default)]
+pub struct PortableDesktop;
+
+const COMMAND: Key = if cfg!(target_os = "macos") {
+    Key::Meta
+} else {
+    Key::Control
+};
+
+fn press(modifiers: &[Key], key: Key) -> Result<()> {
+    let mut keyboard = Enigo::new(&Settings::default()).map_err(other)?;
+    for modifier in modifiers {
+        keyboard.key(*modifier, Direction::Press).map_err(other)?;
+    }
+    let pressed = keyboard.key(key, Direction::Click).map_err(other);
+    for modifier in modifiers.iter().rev() {
+        keyboard.key(*modifier, Direction::Release).map_err(other)?;
+    }
+    pressed
+}
+
+impl Desktop for PortableDesktop {
+    fn foreground_app(&self) -> Option<AppInfo> {
+        None
+    }
+
+    fn insert(&self, text: &str, options: &InsertOptions) -> Result<()> {
+        match options.method {
+            InsertMethod::CopyOnly => return self.copy(text),
+            InsertMethod::Type => {
+                let mut keyboard = Enigo::new(&Settings::default()).map_err(other)?;
+                return keyboard.text(text).map_err(other);
+            }
+            InsertMethod::Paste => {}
+        }
+        let previous = if options.restore_clipboard {
+            self.clipboard_text()
+        } else {
+            None
+        };
+        self.copy(text)?;
+        // The user needs a moment to let go of the shortcut.
+        std::thread::sleep(Duration::from_millis(120));
+        match options.keys {
+            PasteKeys::CtrlShiftV => press(&[COMMAND, Key::Shift], Key::Unicode('v'))?,
+            _ => press(&[COMMAND], Key::Unicode('v'))?,
+        }
+        if let Some(previous) = previous {
+            std::thread::sleep(options.restore_delay);
+            if self.clipboard_text().as_deref() == Some(text) {
+                self.copy(&previous)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn selected_text(&self) -> Result<Option<String>> {
+        let previous = self.clipboard_text();
+        self.copy("")?;
+        press(&[COMMAND], Key::Unicode('c'))?;
+        std::thread::sleep(Duration::from_millis(180));
+        let selected = self.clipboard_text().filter(|text| !text.is_empty());
+        if let Some(previous) = previous {
+            self.copy(&previous)?;
+        }
+        Ok(selected)
+    }
+
+    fn clipboard_text(&self) -> Option<String> {
+        Clipboard::new().ok()?.get_text().ok()
+    }
+
+    fn copy(&self, text: &str) -> Result<()> {
+        Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
+            .map_err(other)
+    }
+
+    fn permissions(&self) -> Vec<Permission> {
+        if cfg!(target_os = "macos") {
+            vec![
+                Permission {
+                    id: "microphone",
+                    name: "Microphone",
+                    state: PermissionState::Unknown,
+                    explanation: "System Settings → Privacy & Security → Microphone: allow Bolo.".into(),
+                    has_settings: true,
+                },
+                Permission {
+                    id: "accessibility",
+                    name: "Accessibility",
+                    state: PermissionState::Unknown,
+                    explanation: "System Settings → Privacy & Security → Accessibility: allow Bolo, so \
+                                  it can paste into other apps."
+                        .into(),
+                    has_settings: true,
+                },
+                Permission {
+                    id: "screen",
+                    name: "Screen & System Audio Recording",
+                    state: PermissionState::Unknown,
+                    explanation: "Only for meetings: allow Bolo to record system audio (macOS 14.6 or \
+                                  later)."
+                        .into(),
+                    has_settings: true,
+                },
+            ]
+        } else {
+            vec![Permission {
+                id: "session",
+                name: "Desktop session",
+                state: PermissionState::Unknown,
+                explanation: "Shortcuts and pasting need an X11 session. Wayland does not let apps \
+                              listen for shortcuts or type into other windows."
+                    .into(),
+                has_settings: false,
+            }]
+        }
+    }
+
+    fn open_permission_settings(&self, id: &str) {
+        let pane = match id {
+            "microphone" => "Privacy_Microphone",
+            "accessibility" => "Privacy_Accessibility",
+            "screen" => "Privacy_ScreenCapture",
+            _ => return,
+        };
+        let _ = Command::new("open")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{pane}"
+            ))
+            .spawn();
+    }
+
+    fn adopt(&self, _process_id: u32) {
+        // Helpers are ended when Bolo quits; there is no crash-proof link here.
+    }
+
+    fn set_start_with_system(&self, _enabled: bool) -> Result<()> {
+        Err(other("Add Bolo to your desktop's startup applications by hand."))
+    }
+
+    fn reveal(&self, path: &std::path::Path) {
+        let folder = path.parent().unwrap_or(path);
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let _ = Command::new(opener).arg(folder).spawn();
+    }
+
+    fn connections(&self) -> Option<Vec<Connection>> {
+        None
+    }
+}

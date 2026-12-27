@@ -1,0 +1,8 @@
+# Use the MinGW pieces bundled with the Rust GNU toolchain instead of whatever
+# gcc happens to be first on PATH (an old Dev-C++ install breaks linking).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]
+
+# Released MSVC builds carry the C runtime inside the exe.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

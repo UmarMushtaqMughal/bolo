@@ -1,0 +1,861 @@
+{
+  "$defs": {
+    "AppRule": {
+      "description": "An app that needs its own way of receiving text.",
+      "properties": {
+        "app": {
+          "description": "Executable name, for example `mintty.exe`.",
+          "type": "string"
+        },
+        "keys": {
+          "$ref": "#/$defs/PasteKeys",
+          "default": "ctrl_v"
+        },
+        "method": {
+          "$ref": "#/$defs/InsertMethod",
+          "default": "paste"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "type": "object"
+    },
+    "AudioConfig": {
+      "properties": {
+        "auto_stop_silence_ms": {
+          "default": 0,
+          "description": "In tap-to-talk, stop after this much silence. 0 waits for the key.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_seconds": {
+          "default": 600,
+          "description": "Recording stops by itself after this long.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "microphone": {
+          "default": null,
+          "description": "Microphone id, or null for the system default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sounds": {
+          "default": true,
+          "description": "Short start and stop tones.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ComputeDevice": {
+      "oneOf": [
+        {
+          "enum": [
+            "cpu",
+            "gpu"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "A discrete GPU when one has room, otherwise the CPU.",
+          "type": "string"
+        }
+      ]
+    },
+    "ContextSource": {
+      "oneOf": [
+        {
+          "enum": [
+            "none"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "selection",
+          "description": "Text selected in the focused app.",
+          "type": "string"
+        },
+        {
+          "const": "clipboard",
+          "description": "Text already on the clipboard.",
+          "type": "string"
+        }
+      ]
+    },
+    "Example": {
+      "description": "A worked example shown to the model. Two or three do more for a small model\nthan a page of rules.",
+      "properties": {
+        "spoken": {
+          "type": "string"
+        },
+        "written": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spoken",
+        "written"
+      ],
+      "type": "object"
+    },
+    "HistoryConfig": {
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keep_audio": {
+          "default": false,
+          "description": "Keep the recorded audio of dictations next to the history.",
+          "type": "boolean"
+        },
+        "keep_days": {
+          "default": 0,
+          "description": "Delete dictations older than this. 0 keeps them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "HotkeyBehavior": {
+      "description": "How the dictation key behaves.",
+      "oneOf": [
+        {
+          "const": "hold",
+          "description": "Record only while the key is held. A tap does nothing.",
+          "type": "string"
+        },
+        {
+          "const": "smart",
+          "description": "Hold to talk, or tap once to start and once more to stop.",
+          "type": "string"
+        },
+        {
+          "const": "toggle",
+          "description": "Press to start, press again to stop.",
+          "type": "string"
+        }
+      ]
+    },
+    "Hotkeys": {
+      "properties": {
+        "behavior": {
+          "$ref": "#/$defs/HotkeyBehavior",
+          "default": "hold"
+        },
+        "dictate": {
+          "default": "RightCtrl",
+          "description": "A single key such as `RightCtrl` or `F8`, or a combination such as\n`Ctrl+Shift+Space`.",
+          "type": "string"
+        },
+        "next_mode": {
+          "default": "Ctrl+Shift+M",
+          "description": "Switches to the next mode. Empty disables it.",
+          "type": "string"
+        },
+        "paste_last": {
+          "default": "",
+          "description": "Pastes the last result again. Empty disables it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "InsertMethod": {
+      "oneOf": [
+        {
+          "const": "paste",
+          "description": "Put the text on the clipboard, press paste, then restore the clipboard.",
+          "type": "string"
+        },
+        {
+          "const": "type",
+          "description": "Send the text as keystrokes. Slower, never touches the clipboard.",
+          "type": "string"
+        },
+        {
+          "const": "copy_only",
+          "description": "Only copy; you paste it yourself.",
+          "type": "string"
+        }
+      ]
+    },
+    "InterfaceConfig": {
+      "properties": {
+        "glass": {
+          "default": true,
+          "description": "Show the wallpaper softly through the window. Off uses a plain colour.",
+          "type": "boolean"
+        },
+        "live_preview": {
+          "default": true,
+          "description": "Show the words so far while recording.",
+          "type": "boolean"
+        },
+        "overlay": {
+          "$ref": "#/$defs/OverlayPosition",
+          "default": "top"
+        },
+        "start_hidden": {
+          "default": false,
+          "type": "boolean"
+        },
+        "start_with_system": {
+          "default": false,
+          "type": "boolean"
+        },
+        "theme": {
+          "$ref": "#/$defs/Theme",
+          "default": "system"
+        }
+      },
+      "type": "object"
+    },
+    "LlmConfig": {
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/ComputeDevice",
+          "default": "auto"
+        },
+        "llama_cpp_url": {
+          "default": "http://127.0.0.1:8080",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "Catalog id for the built-in server, or empty to use the recommended one.",
+          "type": "string"
+        },
+        "ollama_model": {
+          "default": "",
+          "type": "string"
+        },
+        "ollama_url": {
+          "default": "http://127.0.0.1:11434",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/LlmProvider",
+          "default": "built_in"
+        },
+        "strict": {
+          "default": true,
+          "description": "Reject rewrites that add, drop or translate content.",
+          "type": "boolean"
+        },
+        "timeout_ms": {
+          "default": 12000,
+          "description": "After this long the raw transcript is used instead.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unload_after_minutes": {
+          "default": 20,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "LlmProvider": {
+      "oneOf": [
+        {
+          "const": "built_in",
+          "description": "Bolo runs its own llama.cpp server with a downloaded model.",
+          "type": "string"
+        },
+        {
+          "const": "ollama",
+          "description": "An Ollama server that is already running.",
+          "type": "string"
+        },
+        {
+          "const": "llama_cpp",
+          "description": "Any llama.cpp `llama-server`, or another OpenAI-compatible local server.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Never rewrite; every mode behaves like Raw.",
+          "type": "string"
+        }
+      ]
+    },
+    "MeetingConfig": {
+      "properties": {
+        "capture_system_audio": {
+          "default": true,
+          "description": "Record what the computer plays (the other participants) as well.",
+          "type": "boolean"
+        },
+        "detect_speakers": {
+          "default": false,
+          "description": "Tell remote speakers apart. Needs the optional speaker model.",
+          "type": "boolean"
+        },
+        "keep_audio": {
+          "default": true,
+          "description": "Keep the recordings after they are transcribed.",
+          "type": "boolean"
+        },
+        "notes_prompt": {
+          "default": "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] task (owner, due date). The owner is whoever said they will do it (\"main kar doon ga\", \"I will\") or was asked to and agreed. Leave out the owner or the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
+          "type": "string"
+        },
+        "summarize": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Mode": {
+      "properties": {
+        "apps": {
+          "default": [],
+          "description": "Executables that switch to this mode by themselves, such as `slack.exe`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextSource",
+          "default": "none"
+        },
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "examples": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Example"
+          },
+          "type": "array"
+        },
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ModeKind",
+          "default": "fix"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "description": "The system prompt. Editable in the app.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ModeKind": {
+      "oneOf": [
+        {
+          "const": "raw",
+          "description": "Exact words. The language model is never called.",
+          "type": "string"
+        },
+        {
+          "const": "fix",
+          "description": "Fix punctuation, casing and slips. The words must stay the same, and the\nresult is checked against the transcript.",
+          "type": "string"
+        },
+        {
+          "const": "rewrite",
+          "description": "Reshape the text for a purpose, such as an email. Checked for invented\nnumbers, addresses and names of things.",
+          "type": "string"
+        }
+      ]
+    },
+    "NetworkConfig": {
+      "description": "Bolo talks to this computer only. These settings widen that on purpose.",
+      "properties": {
+        "allow_lan": {
+          "default": false,
+          "description": "Allow an LLM endpoint on the local network (private address ranges only).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OutputConfig": {
+      "properties": {
+        "apps": {
+          "default": [
+            {
+              "app": "mintty.exe",
+              "keys": "shift_insert",
+              "method": "paste"
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/AppRule"
+          },
+          "type": "array"
+        },
+        "method": {
+          "$ref": "#/$defs/InsertMethod",
+          "default": "paste"
+        },
+        "restore_clipboard": {
+          "default": true,
+          "type": "boolean"
+        },
+        "restore_delay_ms": {
+          "default": 350,
+          "description": "How long the target app gets to read the clipboard before it is restored.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "trailing_space": {
+          "default": true,
+          "description": "Add a space after the text so consecutive dictations do not run together.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OverlayPosition": {
+      "oneOf": [
+        {
+          "enum": [
+            "bottom"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "Drops from the top edge, below a laptop's camera.",
+          "type": "string"
+        }
+      ]
+    },
+    "PasteKeys": {
+      "enum": [
+        "ctrl_v",
+        "ctrl_shift_v",
+        "shift_insert"
+      ],
+      "type": "string"
+    },
+    "Replacement": {
+      "properties": {
+        "from": {
+          "description": "What was heard.",
+          "type": "string"
+        },
+        "match_case": {
+          "default": false,
+          "type": "boolean"
+        },
+        "to": {
+          "description": "What to write. `\\n` is a line break.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "SpeechConfig": {
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/ComputeDevice",
+          "default": "auto"
+        },
+        "hint_vocabulary": {
+          "default": false,
+          "description": "Give vocabulary terms to the speech model as spelling hints.",
+          "type": "boolean"
+        },
+        "language": {
+          "default": "ur",
+          "description": "`ur` handles Urdu, English and mixed speech with the Roman Urdu model.\n`auto` lets a multilingual model detect the language.",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "Catalog id of the speech model, or empty to use the recommended one.",
+          "type": "string"
+        },
+        "threads": {
+          "default": 0,
+          "description": "0 picks a value for this CPU.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcribe_during_pauses": {
+          "default": true,
+          "description": "Start transcribing during pauses so the result is ready sooner.",
+          "type": "boolean"
+        },
+        "unload_after_minutes": {
+          "default": 0,
+          "description": "Free the model after this many idle minutes. 0 keeps it loaded.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window_seconds": {
+          "default": 15,
+          "description": "Encoder window for live dictation, 10 to 30 seconds. Shorter is faster;\n30 is more accurate in noisy rooms.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Theme": {
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ],
+      "type": "string"
+    },
+    "Vocabulary": {
+      "properties": {
+        "replacements": {
+          "default": [
+            {
+              "from": "new line",
+              "match_case": false,
+              "to": "\\n"
+            },
+            {
+              "from": "nayi line",
+              "match_case": false,
+              "to": "\\n"
+            },
+            {
+              "from": "new paragraph",
+              "match_case": false,
+              "to": "\\n\\n"
+            }
+          ],
+          "description": "Applied to every mode, in order of length, longest first.",
+          "items": {
+            "$ref": "#/$defs/Replacement"
+          },
+          "type": "array"
+        },
+        "terms": {
+          "default": [],
+          "description": "Preferred spellings: names, products, technical terms.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "active_mode": {
+      "default": "clean",
+      "description": "Id of the mode used for the next dictation.",
+      "type": "string"
+    },
+    "audio": {
+      "$ref": "#/$defs/AudioConfig",
+      "default": {
+        "auto_stop_silence_ms": 0,
+        "max_seconds": 600,
+        "microphone": null,
+        "sounds": true
+      }
+    },
+    "history": {
+      "$ref": "#/$defs/HistoryConfig",
+      "default": {
+        "enabled": true,
+        "keep_audio": false,
+        "keep_days": 0
+      }
+    },
+    "hotkeys": {
+      "$ref": "#/$defs/Hotkeys",
+      "default": {
+        "behavior": "hold",
+        "dictate": "RightCtrl",
+        "next_mode": "Ctrl+Shift+M",
+        "paste_last": ""
+      }
+    },
+    "interface": {
+      "$ref": "#/$defs/InterfaceConfig",
+      "default": {
+        "glass": true,
+        "live_preview": true,
+        "overlay": "top",
+        "start_hidden": false,
+        "start_with_system": false,
+        "theme": "system"
+      }
+    },
+    "llm": {
+      "$ref": "#/$defs/LlmConfig",
+      "default": {
+        "device": "auto",
+        "llama_cpp_url": "http://127.0.0.1:8080",
+        "model": "",
+        "ollama_model": "",
+        "ollama_url": "http://127.0.0.1:11434",
+        "provider": "built_in",
+        "strict": true,
+        "timeout_ms": 12000,
+        "unload_after_minutes": 20
+      }
+    },
+    "meetings": {
+      "$ref": "#/$defs/MeetingConfig",
+      "default": {
+        "capture_system_audio": true,
+        "detect_speakers": false,
+        "keep_audio": true,
+        "notes_prompt": "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] task (owner, due date). The owner is whoever said they will do it (\"main kar doon ga\", \"I will\") or was asked to and agreed. Leave out the owner or the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
+        "summarize": true
+      }
+    },
+    "modes": {
+      "default": [
+        {
+          "apps": [],
+          "context": "none",
+          "description": "Exact words, no rewriting. Fastest.",
+          "examples": [],
+          "id": "raw",
+          "kind": "raw",
+          "name": "Raw",
+          "prompt": ""
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "Punctuation, casing and small slips. Same words, same language.",
+          "examples": [
+            {
+              "spoken": "assalam o alaikum ali bhai kal ki meeting 3 baje hai to please time pe aa jana aur wo report bhi le aana",
+              "written": "Assalam o alaikum Ali bhai, kal ki meeting 3 baje hai to please time pe aa jana, aur wo report bhi le aana."
+            },
+            {
+              "spoken": "um can you tell me what is the the capital of france",
+              "written": "Can you tell me what is the capital of France?"
+            },
+            {
+              "spoken": "kya tum ne github pe code push kar diya hai mujhe review karna hai",
+              "written": "Kya tum ne GitHub pe code push kar diya hai? Mujhe review karna hai."
+            }
+          ],
+          "id": "clean",
+          "kind": "fix",
+          "name": "Clean",
+          "prompt": "You correct dictated text. The speaker mixes Roman Urdu and English.\nAdd punctuation and capital letters. Remove filler sounds (um, uh) and accidental repeats. Fix words that were clearly misheard. Write numbers as digits where natural.\nKeep every other word, its order and its language. Roman Urdu stays Roman Urdu."
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "A clear, polite email from rough speech.",
+          "examples": [
+            {
+              "spoken": "write to omar that the parcel with the blue lamps has arrived and he can pick it up at the front desk until six",
+              "written": "Hi Omar,\n\nThe parcel with the blue lamps has arrived. You can pick it up at the front desk until six.\n\nThank you."
+            },
+            {
+              "spoken": "bilal ko likho ke parson wala trip cancel ho gaya hai kyun ke bus kharab hai aur paise wapas mil jayen ge",
+              "written": "Assalam o alaikum Bilal,\n\nParson wala trip cancel ho gaya hai kyun ke bus kharab hai. Paise wapas mil jayen ge.\n\nShukriya."
+            }
+          ],
+          "id": "email",
+          "kind": "rewrite",
+          "name": "Email",
+          "prompt": "You turn dictated notes into a short, polite email body.\nKeep every fact, name, number and date. Add nothing that was not said.\nWrite in the language that was spoken: English for English, Roman Urdu for Roman Urdu.\nDo not write a subject line, and do not sign with a name unless one was dictated."
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "Short, friendly message for Slack, Teams or WhatsApp.",
+          "examples": [
+            {
+              "spoken": "yaar um chai wala abhi tak nahi aaya main neeche ja ke dekhta hoon das minute do",
+              "written": "Yaar, chai wala abhi tak nahi aaya. Main neeche ja ke dekhta hoon, 10 minute do."
+            },
+            {
+              "spoken": "hey can someone water the plants on the second floor i totally forgot",
+              "written": "Hey, can someone water the plants on the second floor? I totally forgot."
+            }
+          ],
+          "id": "chat",
+          "kind": "rewrite",
+          "name": "Slack / chat",
+          "prompt": "You tidy a dictated chat message. Keep it short, natural and in the same language and script.\nKeep names, numbers and links exactly. No greeting or sign-off unless it was spoken."
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "A git commit message or pull request note in English.",
+          "examples": [
+            {
+              "spoken": "calendar widget mein jo leap year ka bug tha wo theek kiya hai aur default colour green se purple kar diya",
+              "written": "Fix leap year bug in calendar widget\n\n- Fix the leap year bug in the calendar widget\n- Change the default colour from green to purple"
+            },
+            {
+              "spoken": "removed the old fax export because nobody uses it",
+              "written": "Remove unused fax export"
+            }
+          ],
+          "id": "commit",
+          "kind": "rewrite",
+          "name": "Commit / PR note",
+          "prompt": "You write a git commit message in English from dictated notes, which may be in Roman Urdu.\nFirst line: imperative mood, at most 72 characters, no full stop.\nIf there is more than one change, add a blank line and one \"- \" bullet per change.\nKeep identifiers, file names and versions exactly as said. Describe only what was said."
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "Headings, lists and code formatting from spoken notes.",
+          "examples": [
+            {
+              "spoken": "heading bird feeder first cut the wood second drill four holes third run feeder dash check",
+              "written": "## Bird feeder\n\n1. Cut the wood\n2. Drill four holes\n3. Run `feeder-check`"
+            }
+          ],
+          "id": "markdown",
+          "kind": "rewrite",
+          "name": "Markdown",
+          "prompt": "You format dictated notes as clean Markdown. Use headings, bullet lists and backticks for code only where the content calls for them. Keep the wording and the language. Add no new content."
+        },
+        {
+          "apps": [],
+          "context": "none",
+          "description": "Speak Urdu, get natural English.",
+          "examples": [
+            {
+              "spoken": "mujhe kal tak ye report chahiye warna client naraz ho jaye ga",
+              "written": "I need this report by tomorrow, otherwise the client will be upset."
+            },
+            {
+              "spoken": "kal se mera internet nahi chal raha aur company wale abhi tak nahi aaye",
+              "written": "My internet has not been working since yesterday, and the company people have not come yet."
+            },
+            {
+              "spoken": "usne kal bola tha ke paise time pe mil jayen ge",
+              "written": "He said yesterday that the money would come on time."
+            },
+            {
+              "spoken": "kal chutti hai is liye parson bank jaun ga",
+              "written": "Tomorrow is a holiday, so I will go to the bank the day after tomorrow."
+            }
+          ],
+          "id": "english",
+          "kind": "rewrite",
+          "name": "To English",
+          "prompt": "You translate dictated Roman Urdu into natural English. Keep the meaning, tone, names and numbers. Text that is already English stays as it is, with punctuation fixed. Write only the translation.\nWatch these words: \"kal\" is yesterday when the verb is in the past or something has been going on since then, and tomorrow when it is in the future; \"kal se ... nahi ho raha\" means it has not worked since yesterday; \"parson\" with a future verb (jaye ga, aaye ga) is the day after tomorrow, with a past verb the day before yesterday; \"time pe\" is on time; \"tak\" is by or until; \"warna\" is otherwise; \"abhi tak nahi\" is not yet."
+        },
+        {
+          "apps": [],
+          "context": "selection",
+          "description": "Select text, then say how to change it.",
+          "examples": [],
+          "id": "edit",
+          "kind": "rewrite",
+          "name": "Edit selection",
+          "prompt": "You edit the text given as context by following the spoken instruction.\nChange only what the instruction asks for. Write only the complete edited text."
+        }
+      ],
+      "items": {
+        "$ref": "#/$defs/Mode"
+      },
+      "type": "array"
+    },
+    "network": {
+      "$ref": "#/$defs/NetworkConfig",
+      "default": {
+        "allow_lan": false
+      }
+    },
+    "output": {
+      "$ref": "#/$defs/OutputConfig",
+      "default": {
+        "apps": [
+          {
+            "app": "mintty.exe",
+            "keys": "shift_insert",
+            "method": "paste"
+          }
+        ],
+        "method": "paste",
+        "restore_clipboard": true,
+        "restore_delay_ms": 350,
+        "trailing_space": true
+      }
+    },
+    "speech": {
+      "$ref": "#/$defs/SpeechConfig",
+      "default": {
+        "device": "auto",
+        "hint_vocabulary": false,
+        "language": "ur",
+        "model": "",
+        "threads": 0,
+        "transcribe_during_pauses": true,
+        "unload_after_minutes": 0,
+        "window_seconds": 15
+      }
+    },
+    "version": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "vocabulary": {
+      "$ref": "#/$defs/Vocabulary",
+      "default": {
+        "replacements": [
+          {
+            "from": "new line",
+            "match_case": false,
+            "to": "\\n"
+          },
+          {
+            "from": "nayi line",
+            "match_case": false,
+            "to": "\\n"
+          },
+          {
+            "from": "new paragraph",
+            "match_case": false,
+            "to": "\\n\\n"
+          }
+        ],
+        "terms": []
+      }
+    }
+  },
+  "title": "Config",
+  "type": "object"
+}

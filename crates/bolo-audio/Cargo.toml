@@ -1,0 +1,17 @@
+[package]
+name = "bolo-audio"
+description = "Audio capture, decoding and resampling for Bolo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cpal = "0.18"
+hound.workspace = true
+serde.workspace = true
+symphonia = { version = "0.6", features = ["all"] }
+symphonia-adapter-libopus = "0.3"
+thiserror.workspace = true

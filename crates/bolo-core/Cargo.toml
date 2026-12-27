@@ -1,0 +1,24 @@
+[package]
+name = "bolo-core"
+description = "Settings, modes, history, network policy and language-model clients for Bolo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+bolo-engine.workspace = true
+flate2 = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+tar = "0.4"
+thiserror.workspace = true
+# TLS comes from the operating system (SChannel, Secure Transport, OpenSSL).
+ureq = { version = "3.6", default-features = false, features = ["json", "native-tls-no-default"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

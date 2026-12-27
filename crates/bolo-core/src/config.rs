@@ -1,0 +1,559 @@
+//! User settings, stored as one readable JSON file.
+//!
+//! `bolo-cli schema` prints the JSON Schema generated from these types, and
+//! the copy in `config/bolo.schema.json` is checked against it by a test.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::modes::{self, Mode};
+use crate::vocabulary::Vocabulary;
+
+pub const CONFIG_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Config {
+    pub version: u32,
+    pub hotkeys: Hotkeys,
+    pub audio: AudioConfig,
+    pub speech: SpeechConfig,
+    pub llm: LlmConfig,
+    pub network: NetworkConfig,
+    pub output: OutputConfig,
+    pub history: HistoryConfig,
+    pub meetings: MeetingConfig,
+    pub interface: InterfaceConfig,
+    /// Id of the mode used for the next dictation.
+    pub active_mode: String,
+    pub modes: Vec<Mode>,
+    pub vocabulary: Vocabulary,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            hotkeys: Hotkeys::default(),
+            audio: AudioConfig::default(),
+            speech: SpeechConfig::default(),
+            llm: LlmConfig::default(),
+            network: NetworkConfig::default(),
+            output: OutputConfig::default(),
+            history: HistoryConfig::default(),
+            meetings: MeetingConfig::default(),
+            interface: InterfaceConfig::default(),
+            active_mode: modes::CLEAN.into(),
+            modes: modes::built_in(),
+            vocabulary: Vocabulary::default(),
+        }
+    }
+}
+
+/// How the dictation key behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HotkeyBehavior {
+    /// Record only while the key is held. A tap does nothing.
+    #[default]
+    Hold,
+    /// Hold to talk, or tap once to start and once more to stop.
+    Smart,
+    /// Press to start, press again to stop.
+    Toggle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Hotkeys {
+    /// A single key such as `RightCtrl` or `F8`, or a combination such as
+    /// `Ctrl+Shift+Space`.
+    pub dictate: String,
+    pub behavior: HotkeyBehavior,
+    /// Switches to the next mode. Empty disables it.
+    pub next_mode: String,
+    /// Pastes the last result again. Empty disables it.
+    pub paste_last: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            // Only the Windows adapter can watch a modifier key by itself.
+            dictate: if cfg!(windows) { "RightCtrl" } else { "F9" }.into(),
+            behavior: HotkeyBehavior::Hold,
+            next_mode: "Ctrl+Shift+M".into(),
+            paste_last: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct AudioConfig {
+    /// Microphone id, or null for the system default.
+    pub microphone: Option<String>,
+    /// Recording stops by itself after this long.
+    pub max_seconds: u32,
+    /// In tap-to-talk, stop after this much silence. 0 waits for the key.
+    pub auto_stop_silence_ms: u32,
+    /// Short start and stop tones.
+    pub sounds: bool,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            microphone: None,
+            max_seconds: 600,
+            auto_stop_silence_ms: 0,
+            sounds: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ComputeDevice {
+    /// A discrete GPU when one has room, otherwise the CPU.
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct SpeechConfig {
+    /// Catalog id of the speech model, or empty to use the recommended one.
+    pub model: String,
+    /// `ur` handles Urdu, English and mixed speech with the Roman Urdu model.
+    /// `auto` lets a multilingual model detect the language.
+    pub language: String,
+    pub device: ComputeDevice,
+    /// 0 picks a value for this CPU.
+    pub threads: u32,
+    /// Encoder window for live dictation, 10 to 30 seconds. Shorter is faster;
+    /// 30 is more accurate in noisy rooms.
+    pub window_seconds: u32,
+    /// Start transcribing during pauses so the result is ready sooner.
+    pub transcribe_during_pauses: bool,
+    /// Give vocabulary terms to the speech model as spelling hints.
+    pub hint_vocabulary: bool,
+    /// Free the model after this many idle minutes. 0 keeps it loaded.
+    pub unload_after_minutes: u32,
+}
+
+impl Default for SpeechConfig {
+    fn default() -> Self {
+        Self {
+            model: String::new(),
+            language: "ur".into(),
+            device: ComputeDevice::Auto,
+            threads: 0,
+            window_seconds: 15,
+            transcribe_during_pauses: true,
+            hint_vocabulary: false,
+            unload_after_minutes: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmProvider {
+    /// Bolo runs its own llama.cpp server with a downloaded model.
+    #[default]
+    BuiltIn,
+    /// An Ollama server that is already running.
+    Ollama,
+    /// Any llama.cpp `llama-server`, or another OpenAI-compatible local server.
+    LlamaCpp,
+    /// Never rewrite; every mode behaves like Raw.
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct LlmConfig {
+    pub provider: LlmProvider,
+    /// Catalog id for the built-in server, or empty to use the recommended one.
+    pub model: String,
+    pub ollama_url: String,
+    pub ollama_model: String,
+    pub llama_cpp_url: String,
+    pub device: ComputeDevice,
+    /// After this long the raw transcript is used instead.
+    pub timeout_ms: u32,
+    /// Reject rewrites that add, drop or translate content.
+    pub strict: bool,
+    pub unload_after_minutes: u32,
+}
+
+impl Default for LlmConfig {
+    fn default() -> Self {
+        Self {
+            provider: LlmProvider::BuiltIn,
+            model: String::new(),
+            ollama_url: "http://127.0.0.1:11434".into(),
+            ollama_model: String::new(),
+            llama_cpp_url: "http://127.0.0.1:8080".into(),
+            device: ComputeDevice::Auto,
+            timeout_ms: 12_000,
+            strict: true,
+            unload_after_minutes: 20,
+        }
+    }
+}
+
+/// Bolo talks to this computer only. These settings widen that on purpose.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct NetworkConfig {
+    /// Allow an LLM endpoint on the local network (private address ranges only).
+    pub allow_lan: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InsertMethod {
+    /// Put the text on the clipboard, press paste, then restore the clipboard.
+    #[default]
+    Paste,
+    /// Send the text as keystrokes. Slower, never touches the clipboard.
+    Type,
+    /// Only copy; you paste it yourself.
+    CopyOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteKeys {
+    #[default]
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+}
+
+/// An app that needs its own way of receiving text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AppRule {
+    /// Executable name, for example `mintty.exe`.
+    pub app: String,
+    #[serde(default)]
+    pub method: InsertMethod,
+    #[serde(default)]
+    pub keys: PasteKeys,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct OutputConfig {
+    pub method: InsertMethod,
+    pub restore_clipboard: bool,
+    /// How long the target app gets to read the clipboard before it is restored.
+    pub restore_delay_ms: u32,
+    /// Add a space after the text so consecutive dictations do not run together.
+    pub trailing_space: bool,
+    pub apps: Vec<AppRule>,
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            method: InsertMethod::Paste,
+            restore_clipboard: true,
+            restore_delay_ms: 350,
+            trailing_space: true,
+            apps: vec![AppRule {
+                app: "mintty.exe".into(),
+                method: InsertMethod::Paste,
+                keys: PasteKeys::ShiftInsert,
+            }],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct HistoryConfig {
+    pub enabled: bool,
+    /// Delete dictations older than this. 0 keeps them.
+    pub keep_days: u32,
+    /// Keep the recorded audio of dictations next to the history.
+    pub keep_audio: bool,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            keep_days: 0,
+            keep_audio: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct MeetingConfig {
+    /// Record what the computer plays (the other participants) as well.
+    pub capture_system_audio: bool,
+    /// Tell remote speakers apart. Needs the optional speaker model.
+    pub detect_speakers: bool,
+    pub summarize: bool,
+    pub notes_prompt: String,
+    /// Keep the recordings after they are transcribed.
+    pub keep_audio: bool,
+}
+
+impl Default for MeetingConfig {
+    fn default() -> Self {
+        Self {
+            capture_system_audio: true,
+            detect_speakers: false,
+            summarize: true,
+            notes_prompt: modes::MEETING_NOTES_PROMPT.into(),
+            keep_audio: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayPosition {
+    /// Drops from the top edge, below a laptop's camera.
+    #[default]
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct InterfaceConfig {
+    pub theme: Theme,
+    pub overlay: OverlayPosition,
+    /// Show the words so far while recording.
+    pub live_preview: bool,
+    /// Show the wallpaper softly through the window. Off uses a plain colour.
+    pub glass: bool,
+    pub start_hidden: bool,
+    pub start_with_system: bool,
+}
+
+impl Default for InterfaceConfig {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            overlay: OverlayPosition::Top,
+            live_preview: true,
+            glass: true,
+            start_hidden: false,
+            start_with_system: false,
+        }
+    }
+}
+
+/// A config that could not be read is set aside, never overwritten.
+#[derive(Debug)]
+pub struct LoadedConfig {
+    pub config: Config,
+    pub problem: Option<String>,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> LoadedConfig {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return LoadedConfig {
+                    config: Self::default(),
+                    problem: None,
+                }
+            }
+            Err(error) => {
+                return LoadedConfig {
+                    config: Self::default(),
+                    problem: Some(format!("Settings could not be read: {error}")),
+                }
+            }
+        };
+        // Notepad and PowerShell 5 write a byte order mark.
+        match serde_json::from_str::<Self>(text.trim_start_matches('\u{feff}')) {
+            Ok(config) => LoadedConfig {
+                config: config.normalized(),
+                problem: None,
+            },
+            Err(error) => {
+                let backup = set_aside(path);
+                LoadedConfig {
+                    config: Self::default(),
+                    problem: Some(match backup {
+                        Some(backup) => format!(
+                            "Settings had an error ({error}) and were reset. \
+                             The old file is kept at {}",
+                            backup.display()
+                        ),
+                        None => format!("Settings had an error ({error}); defaults are in use."),
+                    }),
+                }
+            }
+        }
+    }
+
+    /// Write through a temporary file so a crash cannot leave half a config.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        let temporary = path.with_extension("json.tmp");
+        fs::write(&temporary, text + "\n")?;
+        fs::rename(&temporary, path)
+    }
+
+    /// Bring hand-edited values into range and make sure a mode is selectable.
+    pub fn normalized(mut self) -> Self {
+        self.version = CONFIG_VERSION;
+        self.speech.window_seconds = self.speech.window_seconds.clamp(10, 30);
+        self.audio.max_seconds = self.audio.max_seconds.clamp(5, 3_600);
+        self.llm.timeout_ms = self.llm.timeout_ms.clamp(1_000, 120_000);
+        self.output.restore_delay_ms = self.output.restore_delay_ms.clamp(50, 5_000);
+        if self.modes.is_empty() {
+            self.modes = modes::built_in();
+        }
+        if self.mode(&self.active_mode).is_none() {
+            self.active_mode = self.modes[0].id.clone();
+        }
+        self
+    }
+
+    pub fn mode(&self, id: &str) -> Option<&Mode> {
+        self.modes.iter().find(|mode| mode.id == id)
+    }
+
+    /// The mode for a dictation into `app`: a mode that lists the app wins over
+    /// the selected one.
+    pub fn mode_for_app(&self, app: Option<&str>) -> &Mode {
+        app.and_then(|app| {
+            self.modes
+                .iter()
+                .find(|mode| mode.apps.iter().any(|name| name.eq_ignore_ascii_case(app)))
+        })
+        .or_else(|| self.mode(&self.active_mode))
+        .unwrap_or(&self.modes[0])
+    }
+
+    pub fn json_schema() -> serde_json::Value {
+        serde_json::to_value(schemars::schema_for!(Config)).unwrap_or_default()
+    }
+}
+
+fn set_aside(path: &Path) -> Option<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let backup = path.with_extension(format!("broken-{stamp}.json"));
+    fs::rename(path, &backup).ok()?;
+    Some(backup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("bolo-config-{}-{name}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        folder.join("config.json")
+    }
+
+    // The defaults in the schema are those of Windows.
+    #[cfg(windows)]
+    #[test]
+    fn the_published_schema_is_current() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/bolo.schema.json");
+        let published: serde_json::Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        assert!(
+            published == Config::json_schema(),
+            "out of date; run: bolo-cli schema --out config/bolo.schema.json"
+        );
+    }
+
+    #[test]
+    fn settings_survive_a_round_trip() {
+        let path = temporary("roundtrip");
+        let mut config = Config::default();
+        config.hotkeys.dictate = "RightCtrl".into();
+        config.active_mode = modes::RAW.into();
+        config.save(&path).unwrap();
+        let loaded = Config::load(&path);
+        assert!(loaded.problem.is_none());
+        assert_eq!(loaded.config, config);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_partial_file_keeps_defaults_for_the_rest() {
+        let path = temporary("partial");
+        fs::write(&path, "\u{feff}{\"speech\": {\"window_seconds\": 99}}").unwrap();
+        let config = Config::load(&path).config;
+        assert_eq!(
+            config.speech.window_seconds, 30,
+            "out of range values are clamped"
+        );
+        assert_eq!(config.hotkeys, Hotkeys::default());
+        assert!(!config.modes.is_empty());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_and_reported() {
+        let path = temporary("broken");
+        fs::write(&path, "{ not json").unwrap();
+        let loaded = Config::load(&path);
+        assert!(loaded.problem.unwrap().contains("kept at"));
+        assert_eq!(loaded.config, Config::default());
+        let kept = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| fs::read_to_string(entry.unwrap().path()).ok())
+            .any(|text| text == "{ not json");
+        assert!(kept, "the original text must still exist");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn nothing_leaves_the_computer_by_default() {
+        let config = Config::default();
+        assert!(!config.network.allow_lan);
+        assert!(config.llm.ollama_url.contains("127.0.0.1"));
+        assert!(config.llm.llama_cpp_url.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn an_app_can_have_its_own_mode() {
+        let mut config = Config::default();
+        assert_eq!(config.active_mode, modes::CLEAN);
+        let slack = config
+            .modes
+            .iter_mut()
+            .find(|mode| mode.id == modes::CHAT)
+            .unwrap();
+        slack.apps = vec!["slack.exe".into()];
+        assert_eq!(config.mode_for_app(Some("Slack.exe")).id, modes::CHAT);
+        assert_eq!(config.mode_for_app(Some("notepad.exe")).id, modes::CLEAN);
+        assert_eq!(config.mode_for_app(None).id, modes::CLEAN);
+    }
+}

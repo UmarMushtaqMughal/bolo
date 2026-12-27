@@ -1,0 +1,1165 @@
+//! One dictation, from the key press to the text in the focused app.
+//!
+//! All state lives on one thread that reacts to messages, so there are no locks
+//! to get wrong. Slow work happens elsewhere: recognition in the worker
+//! process, rewriting and inserting on the finisher thread.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use bolo_audio::capture::{Capture, Source};
+use bolo_audio::{recorder, samples_to_ms, AudioError};
+use bolo_core::config::{Config, HotkeyBehavior, InsertMethod};
+use bolo_core::hardware::Hardware;
+use bolo_core::history::{now_ms, Entry, EntryKind, History};
+use bolo_core::llm::LlmError;
+use bolo_core::modes::{ContextSource, Mode, ModeKind};
+use bolo_core::{prompt, rewrite, Paths};
+use bolo_engine::protocol::Event;
+use bolo_engine::segmenter::LoudnessDetector;
+use bolo_platform::{Action, AppInfo, Desktop, HotkeyEvent, InsertOptions, PlatformError};
+use serde::Serialize;
+
+use crate::cue::{self, Cue};
+use crate::language::LanguageService;
+use crate::launcher::Launcher;
+use crate::speech::{is_device_failure, run_options, SpeechService, SpeechStatus};
+
+/// A key must be down this long to count as held. Taps and key combinations
+/// are shorter, and never open the microphone.
+const HOLD: Duration = Duration::from_millis(160);
+/// With "hold or tap", a shorter press is a tap: recording goes on hands-free.
+const TAP: Duration = Duration::from_millis(350);
+/// A shorter hold is an accident.
+const TOO_SHORT_MS: i64 = 220;
+/// The microphone stays open this long, so the next dictation starts at once.
+const KEEP_MICROPHONE: Duration = Duration::from_secs(20);
+const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Idle,
+    /// The microphone is being opened.
+    Starting,
+    Recording,
+    Transcribing,
+    Rewriting,
+    Done,
+    /// Nothing was inserted, on purpose or because nothing was said.
+    Dismissed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Update {
+    Stage {
+        stage: Stage,
+        mode: String,
+        /// Shown under the stage; empty when there is nothing to add.
+        message: String,
+        hands_free: bool,
+    },
+    Level {
+        level: f32,
+        seconds: f32,
+    },
+    Preview {
+        text: String,
+    },
+    Finished {
+        entry: Box<Entry>,
+    },
+    Speech {
+        status: SpeechStatus,
+    },
+}
+
+enum Input {
+    Hotkey(HotkeyEvent),
+    Toggle,
+    Cancel,
+    PasteLast,
+    SettingsChanged(Hardware),
+    Audio(Vec<f32>),
+    AudioProblem(AudioError),
+    Speech(Event),
+    Finished { text: String },
+    Quit,
+}
+
+pub struct Services {
+    pub config: Arc<RwLock<Config>>,
+    pub paths: Paths,
+    pub launcher: Launcher,
+    pub desktop: Arc<dyn Desktop>,
+    pub language: LanguageService,
+    pub history: Arc<Mutex<History>>,
+}
+
+type Observer = Arc<dyn Fn(Update) + Send + Sync>;
+
+/// Handle to the dictation thread.
+pub struct Dictation {
+    inputs: Sender<Input>,
+    speech: SpeechService,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Dictation {
+    /// `bind_cancel` turns the Escape shortcut on while there is something to
+    /// cancel and off again after.
+    pub fn start(
+        services: Services,
+        observer: impl Fn(Update) + Send + Sync + 'static,
+        bind_cancel: impl Fn(bool) + Send + 'static,
+    ) -> Self {
+        let (inputs, inbox) = mpsc::channel();
+        let observer: Observer = Arc::new(observer);
+        let events = Mutex::new(inputs.clone());
+        let speech = SpeechService::new(services.launcher.clone(), services.paths.clone(), move |event| {
+            let events = events.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _ = events.send(Input::Speech(event));
+        });
+        let recording = Arc::new(AtomicBool::new(false));
+        let finisher = start_finisher(
+            &services,
+            Arc::clone(&observer),
+            Arc::clone(&recording),
+            inputs.clone(),
+        );
+        let machine = Machine {
+            services,
+            observer,
+            bind_cancel: Box::new(bind_cancel),
+            speech: speech.clone(),
+            finisher,
+            inputs: inputs.clone(),
+            recording,
+            keys: KeyLogic::default(),
+            armed: None,
+            early: Vec::new(),
+            takes: VecDeque::new(),
+            next_id: 1,
+            microphone: None,
+            microphone_idle_since: Instant::now(),
+            last_level: Instant::now(),
+            last_text: String::new(),
+            cancel_bound: false,
+        };
+        let thread = std::thread::Builder::new()
+            .name("bolo-dictation".into())
+            .spawn(move || machine.run(&inbox))
+            .ok();
+        Self {
+            inputs,
+            speech,
+            thread: Mutex::new(thread),
+        }
+    }
+
+    fn send(&self, input: Input) {
+        let _ = self.inputs.send(input);
+    }
+
+    pub fn hotkey(&self, event: HotkeyEvent) {
+        self.send(Input::Hotkey(event));
+    }
+
+    /// A function to hand to the shortcut thread.
+    pub fn hotkey_sender(&self) -> impl Fn(HotkeyEvent) + Send + 'static {
+        let inputs = self.inputs.clone();
+        move |event| {
+            let _ = inputs.send(Input::Hotkey(event));
+        }
+    }
+
+    /// Start or stop from a button.
+    pub fn toggle(&self) {
+        self.send(Input::Toggle);
+    }
+
+    pub fn cancel(&self) {
+        self.send(Input::Cancel);
+    }
+
+    pub fn paste_last(&self) {
+        self.send(Input::PasteLast);
+    }
+
+    /// Apply the current configuration. Also loads the models the first time.
+    pub fn settings_changed(&self, hardware: Hardware) {
+        self.send(Input::SettingsChanged(hardware));
+    }
+
+    pub fn speech(&self) -> &SpeechService {
+        &self.speech
+    }
+
+    pub fn shutdown(&self) {
+        self.send(Input::Quit);
+        let thread = self
+            .thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+        self.speech.unload();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    /// The key is down, but not yet long enough to count as held.
+    Armed,
+    Recording,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Decision {
+    Nothing,
+    /// Wait and see whether the key stays down.
+    Arm,
+    Disarm,
+    Start,
+    Stop,
+    Discard,
+    HandsFree,
+}
+
+/// What a key press means, depending on the chosen behaviour.
+#[derive(Default)]
+struct KeyLogic {
+    pressed_at: Option<Instant>,
+    hands_free: bool,
+}
+
+impl KeyLogic {
+    fn decide(
+        &mut self,
+        event: HotkeyEvent,
+        behavior: HotkeyBehavior,
+        phase: Phase,
+        now: Instant,
+    ) -> Decision {
+        let held = self
+            .pressed_at
+            .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+        match event {
+            HotkeyEvent::Pressed(_) if phase == Phase::Recording => Decision::Stop,
+            HotkeyEvent::Pressed(_) => {
+                self.pressed_at = Some(now);
+                self.hands_free = behavior == HotkeyBehavior::Toggle;
+                if behavior == HotkeyBehavior::Hold {
+                    Decision::Arm
+                } else {
+                    Decision::Start
+                }
+            }
+            _ if phase == Phase::Armed => Decision::Disarm,
+            _ if phase == Phase::Idle || self.hands_free => Decision::Nothing,
+            HotkeyEvent::Released(_) if behavior == HotkeyBehavior::Smart && held < TAP => {
+                self.hands_free = true;
+                Decision::HandsFree
+            }
+            HotkeyEvent::Released(_) => Decision::Stop,
+            // Ctrl+C with a lone Ctrl as the shortcut: not meant for Bolo.
+            HotkeyEvent::Interrupted(_) if held < Duration::from_secs(1) => Decision::Discard,
+            HotkeyEvent::Interrupted(_) => Decision::Stop,
+        }
+    }
+}
+
+/// One recording on its way to becoming text.
+struct Take {
+    id: u64,
+    mode: Mode,
+    app: Option<AppInfo>,
+    audio: Vec<f32>,
+    /// Samples already passed to the worker.
+    sent: usize,
+    begun: bool,
+    stopped: bool,
+    finish_sent: bool,
+    retried: bool,
+    started: Instant,
+    loudness: LoudnessDetector,
+    last_voice: Instant,
+    context: Option<Receiver<Option<String>>>,
+}
+
+struct FinishJob {
+    mode: Mode,
+    app: Option<AppInfo>,
+    heard: String,
+    audio: Vec<f32>,
+    speech_ms: i64,
+    model: String,
+    context: Option<Receiver<Option<String>>>,
+}
+
+struct Machine {
+    services: Services,
+    observer: Observer,
+    bind_cancel: Box<dyn Fn(bool) + Send>,
+    speech: SpeechService,
+    finisher: Sender<FinishJob>,
+    inputs: Sender<Input>,
+    /// Shared with the finisher, so it does not cover up a new recording.
+    recording: Arc<AtomicBool>,
+    keys: KeyLogic,
+    /// Since when the key is down without being held long enough yet.
+    armed: Option<Instant>,
+    /// Sound from before the key counted as held.
+    early: Vec<f32>,
+    /// The front one is with the speech worker; only the last can be recording.
+    takes: VecDeque<Take>,
+    next_id: u64,
+    microphone: Option<Capture>,
+    microphone_idle_since: Instant,
+    last_level: Instant,
+    last_text: String,
+    cancel_bound: bool,
+}
+
+impl Machine {
+    fn run(mut self, inbox: &Receiver<Input>) {
+        loop {
+            let patience = match self.phase() {
+                Phase::Armed => 10,
+                Phase::Recording => 50,
+                Phase::Idle => 500,
+            };
+            match inbox.recv_timeout(Duration::from_millis(patience)) {
+                Ok(Input::Quit) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(input) => self.handle(input),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.tick();
+        }
+    }
+
+    fn config(&self) -> Config {
+        self.services
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn is_recording(&self) -> bool {
+        self.takes.back().is_some_and(|take| !take.stopped)
+    }
+
+    fn phase(&self) -> Phase {
+        if self.is_recording() {
+            Phase::Recording
+        } else if self.armed.is_some() {
+            Phase::Armed
+        } else {
+            Phase::Idle
+        }
+    }
+
+    fn stage(&self, stage: Stage, mode: &str, message: impl Into<String>) {
+        (self.observer)(Update::Stage {
+            stage,
+            mode: mode.to_owned(),
+            message: message.into(),
+            hands_free: self.keys.hands_free,
+        });
+    }
+
+    fn handle(&mut self, input: Input) {
+        match input {
+            Input::Hotkey(event) => self.on_key(event),
+            Input::Toggle if self.is_recording() => self.stop(),
+            Input::Toggle => {
+                self.keys.hands_free = true;
+                self.start();
+            }
+            Input::Cancel => self.cancel(""),
+            Input::PasteLast => self.paste_last(),
+            Input::SettingsChanged(hardware) => self.apply_settings(&hardware),
+            Input::Audio(samples) => self.on_audio(&samples),
+            Input::AudioProblem(problem) => {
+                self.microphone = None;
+                if self.is_recording() {
+                    // Keep what was said up to now.
+                    self.stop();
+                    self.stage(Stage::Transcribing, "", problem.to_string());
+                }
+            }
+            Input::Speech(event) => self.on_speech(event),
+            Input::Finished { text } => {
+                self.last_text = text;
+                self.update_cancel_key();
+            }
+            Input::Quit => {}
+        }
+    }
+
+    fn on_key(&mut self, event: HotkeyEvent) {
+        let action = match event {
+            HotkeyEvent::Pressed(action)
+            | HotkeyEvent::Released(action)
+            | HotkeyEvent::Interrupted(action) => action,
+        };
+        match action {
+            Action::Dictate => {
+                let behavior = self.config().hotkeys.behavior;
+                match self.keys.decide(event, behavior, self.phase(), Instant::now()) {
+                    Decision::Nothing => {}
+                    Decision::Arm => self.arm(),
+                    Decision::Disarm => self.disarm(),
+                    Decision::Start => self.start(),
+                    Decision::Stop => self.stop(),
+                    Decision::Discard => self.cancel(""),
+                    Decision::HandsFree => {
+                        let mode = self.takes.back().map(|take| take.mode.name.clone());
+                        self.stage(Stage::Recording, &mode.unwrap_or_default(), "");
+                    }
+                }
+            }
+            Action::Cancel if matches!(event, HotkeyEvent::Pressed(_)) => self.cancel(""),
+            Action::PasteLast if matches!(event, HotkeyEvent::Pressed(_)) => self.paste_last(),
+            // Changing the mode is up to the app, which owns the settings.
+            _ => {}
+        }
+    }
+
+    fn apply_settings(&mut self, hardware: &Hardware) {
+        let config = self.config();
+        self.speech.configure(&config.speech, hardware);
+        self.services.language.configure(&config.llm, &config.network);
+        // Another microphone may have been chosen.
+        if !self.is_recording() {
+            self.microphone = None;
+        }
+        let _ = self.speech.prepare();
+        let mode = config.mode_for_app(None);
+        if mode.kind != ModeKind::Raw {
+            self.services
+                .language
+                .prepare(prompt::preamble(mode, &config.vocabulary, config.llm.strict));
+        }
+        self.report_speech();
+    }
+
+    fn report_speech(&self) {
+        (self.observer)(Update::Speech {
+            status: self.speech.status(),
+        });
+    }
+
+    /// The key went down. Whether it is held or only tapped shows in a moment.
+    fn arm(&mut self) {
+        self.armed = Some(Instant::now());
+        self.early.clear();
+        // Still open from the last dictation: listen from the very first sound.
+        // Opening it for every tap instead would disturb Bluetooth headsets.
+        if let Some(microphone) = &self.microphone {
+            let _ = microphone.play();
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = None;
+        self.early.clear();
+        if let Some(microphone) = &self.microphone {
+            microphone.pause();
+        }
+        self.microphone_idle_since = Instant::now();
+    }
+
+    fn start(&mut self) {
+        self.armed = None;
+        let config = self.config();
+        let app = self.services.desktop.foreground_app();
+        let mode = config
+            .mode_for_app(app.as_ref().map(|app| app.executable.as_str()))
+            .clone();
+        self.stage(Stage::Starting, &mode.name, "");
+        if let Err(problem) = self.speech.prepare() {
+            self.fail(&mode.name, problem);
+            return;
+        }
+        if mode.kind != ModeKind::Raw {
+            let preamble = prompt::preamble(&mode, &config.vocabulary, config.llm.strict);
+            self.services.language.prepare(preamble);
+        }
+        if let Err(problem) = self.open_microphone(config.audio.microphone.clone()) {
+            self.fail(&mode.name, problem.to_string());
+            return;
+        }
+        if config.audio.sounds {
+            cue::play(Cue::Start);
+        }
+        let now = Instant::now();
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut audio = Vec::with_capacity(16_000 * 20);
+        audio.append(&mut self.early);
+        self.takes.push_back(Take {
+            id,
+            app,
+            audio,
+            sent: 0,
+            begun: false,
+            stopped: false,
+            finish_sent: false,
+            retried: false,
+            started: now,
+            loudness: LoudnessDetector::default(),
+            last_voice: now,
+            context: None,
+            mode,
+        });
+        self.recording.store(true, Ordering::SeqCst);
+        self.update_cancel_key();
+        let mode = self
+            .takes
+            .back()
+            .map(|take| take.mode.name.clone())
+            .unwrap_or_default();
+        self.stage(Stage::Recording, &mode, "");
+        self.pump();
+    }
+
+    fn open_microphone(&mut self, id: Option<String>) -> Result<(), AudioError> {
+        if let Some(microphone) = &self.microphone {
+            if microphone.play().is_ok() {
+                return Ok(());
+            }
+            // The device went away while it was idle.
+            self.microphone = None;
+        }
+        let blocks = self.inputs.clone();
+        let problems = self.inputs.clone();
+        let microphone = Capture::open(
+            Source::Microphone(id),
+            move |block| {
+                let _ = blocks.send(Input::Audio(block.samples.to_vec()));
+            },
+            move |problem| {
+                let _ = problems.send(Input::AudioProblem(problem));
+            },
+        )?;
+        microphone.play()?;
+        self.microphone = Some(microphone);
+        Ok(())
+    }
+
+    fn fail(&mut self, mode: &str, message: String) {
+        if self.config().audio.sounds {
+            cue::play(Cue::Problem);
+        }
+        self.keys.hands_free = false;
+        self.stage(Stage::Failed, mode, message);
+        self.report_speech();
+        self.update_cancel_key();
+    }
+
+    fn on_audio(&mut self, samples: &[f32]) {
+        if self.armed.is_some() {
+            self.early.extend_from_slice(samples);
+            return;
+        }
+        let now = Instant::now();
+        let Some(take) = self.takes.back_mut().filter(|take| !take.stopped) else {
+            return;
+        };
+        take.audio.extend_from_slice(samples);
+        if take
+            .loudness
+            .feed(samples)
+            .iter()
+            .any(|probability| *probability > 0.5)
+        {
+            take.last_voice = now;
+        }
+        let seconds = take.audio.len() as f32 / bolo_audio::SAMPLE_RATE as f32;
+        if now.duration_since(self.last_level) >= LEVEL_INTERVAL {
+            self.last_level = now;
+            // Speech is quiet on a linear scale; show it the way it is heard.
+            let level = (bolo_audio::rms(samples) * 9.0).min(1.0).powf(0.6);
+            (self.observer)(Update::Level { level, seconds });
+        }
+        self.pump();
+    }
+
+    /// Pass audio of the front take on to the worker.
+    fn pump(&mut self) {
+        let config = self.config();
+        let model = self.speech.model();
+        let Some(take) = self.takes.front_mut() else {
+            return;
+        };
+        let Some(model) = model else { return };
+        let mut result = Ok(());
+        if !take.begun {
+            let options = run_options(&config.speech, &model, &config.vocabulary, false);
+            result = self
+                .speech
+                .begin(take.id, config.speech.transcribe_during_pauses, options);
+            take.begun = true;
+            take.sent = 0;
+            take.finish_sent = false;
+        }
+        // Small blocks would mean hundreds of messages a second.
+        let ready = take.audio.len() - take.sent;
+        if result.is_ok() && (ready >= 1_600 || (take.stopped && ready > 0)) {
+            result = self.speech.audio(take.id, &take.audio[take.sent..]);
+            take.sent = take.audio.len();
+        }
+        if result.is_ok() && take.stopped && !take.finish_sent {
+            result = self.speech.finish(take.id);
+            take.finish_sent = true;
+        }
+        if let Err(problem) = result {
+            self.retry_or_give_up(problem, true);
+        }
+    }
+
+    fn stop(&mut self) {
+        let config = self.config();
+        if let Some(microphone) = &self.microphone {
+            microphone.pause();
+        }
+        self.microphone_idle_since = Instant::now();
+        self.recording.store(false, Ordering::SeqCst);
+        self.keys.hands_free = false;
+        let desktop = Arc::clone(&self.services.desktop);
+        let Some(take) = self.takes.back_mut().filter(|take| !take.stopped) else {
+            return;
+        };
+        if samples_to_ms(take.audio.len()) < TOO_SHORT_MS {
+            self.cancel("Keep holding the key while you speak.");
+            return;
+        }
+        take.stopped = true;
+        if take.mode.context != ContextSource::None {
+            take.context = Some(read_context(desktop, take.mode.context));
+        }
+        let mode = take.mode.name.clone();
+        if config.audio.sounds {
+            cue::play(Cue::Stop);
+        }
+        self.stage(Stage::Transcribing, &mode, "");
+        self.pump();
+    }
+
+    fn cancel(&mut self, message: &str) {
+        let was_recording = self.is_recording();
+        if let Some(microphone) = &self.microphone {
+            microphone.pause();
+        }
+        self.microphone_idle_since = Instant::now();
+        self.recording.store(false, Ordering::SeqCst);
+        self.keys.hands_free = false;
+        // While recording, only that recording is dropped.
+        let dropped = if was_recording {
+            self.takes.pop_back()
+        } else {
+            self.takes.pop_front()
+        };
+        if let Some(take) = dropped {
+            if take.begun {
+                self.speech.cancel(take.id);
+            }
+            self.stage(Stage::Dismissed, &take.mode.name, message);
+        }
+        self.update_cancel_key();
+        self.pump();
+    }
+
+    fn on_speech(&mut self, event: Event) {
+        match event {
+            Event::Loaded { .. } => self.report_speech(),
+            Event::Partial { id, text } => {
+                let wanted = self.config().interface.live_preview;
+                if wanted && self.takes.front().is_some_and(|take| take.id == id) {
+                    (self.observer)(Update::Preview { text });
+                }
+            }
+            Event::Done {
+                id, text, wait_ms, ..
+            } => {
+                if self.takes.front().is_some_and(|take| take.id == id) {
+                    if let Some(take) = self.takes.pop_front() {
+                        self.hand_over(take, text, wait_ms as i64);
+                    }
+                    self.pump();
+                }
+            }
+            Event::Failed { id, kind, message } => {
+                self.report_speech();
+                if id.is_none() || self.takes.front().map(|take| take.id) == id {
+                    self.retry_or_give_up(message, is_device_failure(kind));
+                }
+            }
+            Event::Exited { .. } => {
+                self.report_speech();
+                if !self.takes.is_empty() {
+                    self.retry_or_give_up("Speech recognition stopped unexpectedly.".into(), true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The audio is still here, so a failed worker can be replaced and given
+    /// the whole take again.
+    fn retry_or_give_up(&mut self, problem: String, worth_retrying: bool) {
+        let Some(take) = self.takes.front_mut() else {
+            return;
+        };
+        if worth_retrying && !take.retried {
+            take.retried = true;
+            take.begun = false;
+            take.sent = 0;
+            take.finish_sent = false;
+            if self.speech.restart_on_cpu().is_ok() {
+                self.pump();
+                return;
+            }
+        }
+        let Some(mut take) = self.takes.pop_front() else {
+            return;
+        };
+        if !take.stopped {
+            // The recording was still running.
+            if let Some(microphone) = &self.microphone {
+                microphone.pause();
+            }
+            self.recording.store(false, Ordering::SeqCst);
+            take.stopped = true;
+        }
+        let file = self
+            .services
+            .paths
+            .recordings()
+            .join(format!("not-transcribed-{}.wav", now_ms()));
+        let saved = recorder::save_wav(&file, &take.audio).is_ok();
+        let message = if saved {
+            format!("{problem} Your recording is saved: {}", file.display())
+        } else {
+            problem
+        };
+        self.fail(&take.mode.name, message);
+        self.pump();
+    }
+
+    fn hand_over(&mut self, take: Take, heard: String, speech_ms: i64) {
+        if heard.trim().is_empty() {
+            // A working microphone always picks up some noise.
+            let silent = take.audio.iter().all(|sample| sample.abs() < 0.000_3);
+            if silent {
+                let problem = "Only silence came from the microphone. It is probably muted: check the \
+                               mute key and the sound settings.";
+                self.fail(&take.mode.name, problem.into());
+            } else {
+                self.stage(Stage::Dismissed, &take.mode.name, "No speech was heard.");
+                self.update_cancel_key();
+            }
+            return;
+        }
+        let _ = self.finisher.send(FinishJob {
+            mode: take.mode,
+            app: take.app,
+            heard,
+            audio: take.audio,
+            speech_ms,
+            model: self.speech.model().map(|model| model.name).unwrap_or_default(),
+            context: take.context,
+        });
+    }
+
+    fn paste_last(&mut self) {
+        if self.last_text.is_empty() {
+            return;
+        }
+        let config = self.config();
+        let app = self.services.desktop.foreground_app();
+        let options = insert_options(&config, app.as_ref());
+        if let Err(problem) = self.services.desktop.insert(&self.last_text, &options) {
+            self.stage(Stage::Failed, "", problem.to_string());
+        }
+    }
+
+    fn update_cancel_key(&mut self) {
+        let wanted = !self.takes.is_empty();
+        if wanted != self.cancel_bound {
+            self.cancel_bound = wanted;
+            (self.bind_cancel)(wanted);
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.armed.is_some_and(|since| since.elapsed() >= HOLD) {
+            self.start();
+        }
+        let config = self.config();
+        if let Some(take) = self.takes.back().filter(|take| !take.stopped) {
+            let too_long = take.started.elapsed() > Duration::from_secs(u64::from(config.audio.max_seconds));
+            let silence = u64::from(config.audio.auto_stop_silence_ms);
+            let went_quiet = silence > 0
+                && self.keys.hands_free
+                && take.last_voice > take.started
+                && take.last_voice.elapsed() > Duration::from_millis(silence);
+            if too_long || went_quiet {
+                self.stop();
+            }
+            return;
+        }
+        if self.microphone.is_some() && self.microphone_idle_since.elapsed() > KEEP_MICROPHONE {
+            self.microphone = None;
+        }
+        if self.takes.is_empty() {
+            self.speech.unload_if_idle(config.speech.unload_after_minutes);
+            self.services.language.maintain();
+        }
+    }
+}
+
+fn read_context(desktop: Arc<dyn Desktop>, source: ContextSource) -> Receiver<Option<String>> {
+    let (reply, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let text = match source {
+            ContextSource::Selection => desktop.selected_text().ok().flatten(),
+            ContextSource::Clipboard => desktop.clipboard_text(),
+            ContextSource::None => None,
+        };
+        let _ = reply.send(text);
+    });
+    answer
+}
+
+/// Settings for inserting into `app`, including the user's rule for it.
+pub fn insert_options(config: &Config, app: Option<&AppInfo>) -> InsertOptions {
+    let rule = app.and_then(|app| {
+        config
+            .output
+            .apps
+            .iter()
+            .find(|rule| rule.app.eq_ignore_ascii_case(&app.executable))
+    });
+    InsertOptions {
+        method: rule.map_or(config.output.method, |rule| rule.method),
+        keys: rule.map(|rule| rule.keys).unwrap_or_default(),
+        restore_clipboard: config.output.restore_clipboard,
+        restore_delay: Duration::from_millis(u64::from(config.output.restore_delay_ms)),
+    }
+}
+
+/// Rewrites and inserts finished transcripts, one after the other so they
+/// arrive in the order they were spoken.
+fn start_finisher(
+    services: &Services,
+    observer: Observer,
+    recording: Arc<AtomicBool>,
+    inputs: Sender<Input>,
+) -> Sender<FinishJob> {
+    let (jobs, inbox) = mpsc::channel::<FinishJob>();
+    let finisher = Finisher {
+        config: Arc::clone(&services.config),
+        paths: services.paths.clone(),
+        desktop: Arc::clone(&services.desktop),
+        language: services.language.clone(),
+        history: Arc::clone(&services.history),
+        observer,
+        recording,
+    };
+    let _ = std::thread::Builder::new()
+        .name("bolo-finisher".into())
+        .spawn(move || {
+            while let Ok(job) = inbox.recv() {
+                let text = finisher.finish(job);
+                if inputs.send(Input::Finished { text }).is_err() {
+                    return;
+                }
+            }
+        });
+    jobs
+}
+
+struct Finisher {
+    config: Arc<RwLock<Config>>,
+    paths: Paths,
+    desktop: Arc<dyn Desktop>,
+    language: LanguageService,
+    history: Arc<Mutex<History>>,
+    observer: Observer,
+    recording: Arc<AtomicBool>,
+}
+
+impl Finisher {
+    fn stage(&self, stage: Stage, mode: &str, message: String) {
+        // The next recording has already started; leave its overlay alone.
+        if !self.recording.load(Ordering::SeqCst) {
+            (self.observer)(Update::Stage {
+                stage,
+                mode: mode.to_owned(),
+                message,
+                hands_free: false,
+            });
+        }
+    }
+
+    fn finish(&self, job: FinishJob) -> String {
+        let config = self
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mode = &job.mode;
+        let context = job
+            .context
+            .and_then(|answer| answer.recv_timeout(Duration::from_millis(1_500)).ok())
+            .flatten();
+
+        let client = if mode.kind == ModeKind::Raw {
+            Err(LlmError::Loading)
+        } else {
+            self.stage(Stage::Rewriting, &mode.name, String::new());
+            let patience = Duration::from_millis(u64::from(config.llm.timeout_ms));
+            self.language.client(patience)
+        };
+        let outcome = rewrite::finish(
+            &job.heard,
+            context.as_deref(),
+            mode,
+            &config.vocabulary,
+            &config.llm,
+            client.as_ref().map_err(Clone::clone),
+        );
+
+        let mut text = outcome.text.clone();
+        if config.output.trailing_space && !text.ends_with(char::is_whitespace) {
+            text.push(' ');
+        }
+        let mut options = insert_options(&config, job.app.as_ref());
+        // Started with the button in Bolo's window: there is nowhere to type.
+        let nowhere = self.desktop.foreground_app().is_some_and(|app| app.is_bolo);
+        if nowhere {
+            options.method = InsertMethod::CopyOnly;
+        }
+        let inserted = self.desktop.insert(&text, &options);
+        let (stage, message) = match &inserted {
+            Ok(()) if nowhere && outcome.notice.is_none() => {
+                (Stage::Done, "Copied. Paste it where you want it.".to_owned())
+            }
+            Ok(()) => (Stage::Done, outcome.notice.clone().unwrap_or_default()),
+            // The text is safe on the clipboard; say so instead of "failed".
+            Err(problem @ PlatformError::ElevatedTarget { .. }) => (Stage::Done, problem.to_string()),
+            Err(problem) => {
+                let _ = self.desktop.copy(&text);
+                (Stage::Failed, format!("{problem} The text is on the clipboard."))
+            }
+        };
+
+        let mut entry = Entry::new(EntryKind::Dictation);
+        entry.title = title(&outcome.text);
+        entry.mode = mode.name.clone();
+        entry.app = job.app.map(|app| app.executable).unwrap_or_default();
+        entry.raw_text = job.heard;
+        entry.final_text = outcome.text.clone();
+        entry.model = job.model;
+        entry.duration_ms = samples_to_ms(job.audio.len());
+        entry.speech_ms = job.speech_ms;
+        entry.rewrite_ms = outcome.rewrite_ms;
+        entry.notice = message.clone();
+        if config.history.enabled {
+            if config.history.keep_audio {
+                let file = self
+                    .paths
+                    .recordings()
+                    .join("dictations")
+                    .join(format!("{}.wav", entry.created_ms));
+                if recorder::save_wav(&file, &job.audio).is_ok() {
+                    entry.source = file.display().to_string();
+                }
+            }
+            let mut history = self
+                .history
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            entry.id = history.add(&entry, &[]).unwrap_or(0);
+            let _ = history.delete_older_than(config.history.keep_days);
+        }
+        self.stage(stage, &mode.name, message);
+        (self.observer)(Update::Finished {
+            entry: Box::new(entry),
+        });
+        outcome.text
+    }
+}
+
+/// The beginning of a text, cut at a word.
+pub fn title(text: &str) -> String {
+    const LENGTH: usize = 64;
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() <= LENGTH {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(LENGTH).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(start, _)| start);
+    format!("{cut}…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PRESS: HotkeyEvent = HotkeyEvent::Pressed(Action::Dictate);
+    const RELEASE: HotkeyEvent = HotkeyEvent::Released(Action::Dictate);
+    const INTERRUPT: HotkeyEvent = HotkeyEvent::Interrupted(Action::Dictate);
+
+    /// Plays `(milliseconds, event)` pairs and returns the decisions.
+    fn play(behavior: HotkeyBehavior, events: &[(u64, HotkeyEvent)]) -> Vec<Decision> {
+        let origin = Instant::now();
+        let mut keys = KeyLogic::default();
+        let mut phase = Phase::Idle;
+        let mut armed_at = 0;
+        events
+            .iter()
+            .map(|(at, event)| {
+                if phase == Phase::Armed && at - armed_at >= HOLD.as_millis() as u64 {
+                    phase = Phase::Recording;
+                }
+                let now = origin + Duration::from_millis(*at);
+                let decision = keys.decide(*event, behavior, phase, now);
+                match decision {
+                    Decision::Arm => {
+                        phase = Phase::Armed;
+                        armed_at = *at;
+                    }
+                    Decision::Start => phase = Phase::Recording,
+                    Decision::Stop | Decision::Discard | Decision::Disarm => phase = Phase::Idle,
+                    _ => {}
+                }
+                decision
+            })
+            .collect()
+    }
+
+    #[test]
+    fn smart_key_holds_to_talk() {
+        assert_eq!(
+            play(HotkeyBehavior::Smart, &[(0, PRESS), (2_000, RELEASE)]),
+            [Decision::Start, Decision::Stop]
+        );
+    }
+
+    #[test]
+    fn smart_key_taps_to_go_hands_free() {
+        assert_eq!(
+            play(
+                HotkeyBehavior::Smart,
+                &[
+                    (0, PRESS),
+                    (120, RELEASE),
+                    (9_000, PRESS),
+                    (9_100, RELEASE),
+                    (12_000, PRESS)
+                ]
+            ),
+            [
+                Decision::Start,
+                Decision::HandsFree,
+                Decision::Stop,
+                Decision::Nothing,
+                Decision::Start
+            ]
+        );
+    }
+
+    #[test]
+    fn a_held_key_records_and_a_tap_does_nothing() {
+        assert_eq!(
+            play(HotkeyBehavior::Hold, &[(0, PRESS), (90, RELEASE)]),
+            [Decision::Arm, Decision::Disarm]
+        );
+        assert_eq!(
+            play(HotkeyBehavior::Hold, &[(0, PRESS), (2_500, RELEASE)]),
+            [Decision::Arm, Decision::Stop]
+        );
+        // Right Ctrl + C, and a second hold afterwards.
+        assert_eq!(
+            play(
+                HotkeyBehavior::Hold,
+                &[
+                    (0, PRESS),
+                    (80, INTERRUPT),
+                    (200, RELEASE),
+                    (900, PRESS),
+                    (3_000, RELEASE)
+                ]
+            ),
+            [
+                Decision::Arm,
+                Decision::Disarm,
+                Decision::Nothing,
+                Decision::Arm,
+                Decision::Stop
+            ]
+        );
+    }
+
+    #[test]
+    fn toggle_starts_and_stops_on_press() {
+        assert_eq!(
+            play(
+                HotkeyBehavior::Toggle,
+                &[(0, PRESS), (3_000, RELEASE), (5_000, PRESS), (5_100, RELEASE)]
+            ),
+            [
+                Decision::Start,
+                Decision::Nothing,
+                Decision::Stop,
+                Decision::Nothing
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_combination_is_not_a_dictation() {
+        assert_eq!(
+            play(HotkeyBehavior::Smart, &[(0, PRESS), (150, INTERRUPT)]),
+            [Decision::Start, Decision::Discard]
+        );
+        // After real speech the words are kept.
+        assert_eq!(
+            play(HotkeyBehavior::Smart, &[(0, PRESS), (4_000, INTERRUPT)]),
+            [Decision::Start, Decision::Stop]
+        );
+    }
+
+    #[test]
+    fn titles_are_cut_at_words() {
+        assert_eq!(title("Salam sab ko.\nDoosri line"), "Salam sab ko.");
+        let long = title(&"lafz ".repeat(40));
+        assert!(long.ends_with("lafz…") && long.chars().count() <= 65);
+    }
+
+    #[test]
+    fn app_rules_override_the_defaults() {
+        let config = Config::default();
+        let app = |name: &str| AppInfo {
+            executable: name.into(),
+            ..AppInfo::default()
+        };
+        let normal = insert_options(&config, Some(&app("notepad.exe")));
+        assert_eq!(normal.keys, bolo_core::config::PasteKeys::CtrlV);
+        let git_bash = insert_options(&config, Some(&app("MinTTY.exe")));
+        assert_eq!(git_bash.keys, bolo_core::config::PasteKeys::ShiftInsert);
+    }
+}

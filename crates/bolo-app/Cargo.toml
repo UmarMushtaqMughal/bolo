@@ -1,0 +1,29 @@
+[package]
+name = "bolo-app"
+description = "Bolo desktop app: offline voice dictation for Roman Urdu and English"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "bolo"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+base64 = "0.22"
+bolo-audio.workspace = true
+bolo-core.workspace = true
+bolo-platform.workspace = true
+bolo-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The private API is what makes windows transparent on macOS.
+tauri = { version = "2.13", features = ["image-png", "macos-private-api", "tray-icon"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-single-instance = "2.5"
