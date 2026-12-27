@@ -11,13 +11,12 @@ mod selection;
 mod wallpaper;
 
 use std::ffi::c_void;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
 
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ,
     RRF_RT_REG_SZ,
@@ -26,8 +25,9 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
 
 use bolo_core::config::InsertMethod;
@@ -37,8 +37,6 @@ use crate::{
 };
 
 pub use hotkeys::Hotkeys;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Default)]
 pub struct WindowsDesktop;
@@ -202,9 +200,17 @@ impl Desktop for WindowsDesktop {
     }
 
     fn reveal(&self, path: &Path) {
-        let _ = Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
-            .spawn();
+        let path = HSTRING::from(path);
+        ask_the_shell(move || {
+            // SAFETY: the item list is freed after its last use.
+            unsafe {
+                let item = ILCreateFromPathW(&path);
+                if !item.is_null() {
+                    let _ = SHOpenFolderAndSelectItems(item, None, 0);
+                    ILFree(Some(item));
+                }
+            }
+        });
     }
 
     fn connections(&self) -> Option<Vec<Connection>> {
@@ -217,10 +223,23 @@ impl Desktop for WindowsDesktop {
 }
 
 fn open(target: &str) {
-    let _ = Command::new("explorer.exe")
-        .arg(target)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    let target = HSTRING::from(target);
+    // SAFETY: the strings outlive the call.
+    ask_the_shell(move || unsafe {
+        ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL);
+    });
+}
+
+/// Have the desktop open something. Starting `explorer.exe` instead would make it
+/// one of Bolo's helpers: without network, and closed together with Bolo.
+fn ask_the_shell(work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // SAFETY: COM is initialised for this thread, which ends right after.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        work();
+    });
 }
 
 /// Executable name, and whether the process runs with higher rights.
