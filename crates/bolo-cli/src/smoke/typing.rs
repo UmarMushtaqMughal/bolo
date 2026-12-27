@@ -109,7 +109,10 @@ pub fn dictation(bench: &Bench) -> Result<Verdict> {
     // As in daily use, both models are warm before the first sentence.
     let ready = Instant::now();
     while !matches!(dictation.speech().status(), SpeechStatus::Ready { .. })
-        || language.status() == LanguageStatus::Starting
+        || matches!(
+            language.status(),
+            LanguageStatus::Stopped | LanguageStatus::Starting
+        )
     {
         ensure!(
             ready.elapsed() < Duration::from_secs(240),
@@ -180,10 +183,12 @@ pub fn dictation(bench: &Bench) -> Result<Verdict> {
         "not in the history"
     );
     Ok(Verdict::Passed(format!(
-        "heard \"{}\", inserted \"{}\" {} ms after the key was released{}",
+        "heard \"{}\", inserted \"{}\" {} ms after the key was released (speech {} ms, rewriting {} ms){}",
         entry.raw_text,
         entry.final_text,
         at.duration_since(released).as_millis(),
+        entry.speech_ms,
+        entry.rewrite_ms,
         if entry.notice.is_empty() {
             String::new()
         } else {

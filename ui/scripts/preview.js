@@ -1,7 +1,7 @@
 // Sample data for working on the interface in an ordinary browser. Serve this
 // folder and open index.html. ?page=history opens a page, ?scene=setup shows the
-// first start, ?scene=recording a dictation, ?scene=administrator a program where
-// the key does nothing, ?theme=light or dark the colours.
+// first start, ?scene=recording a dictation, ?scene=trouble a program where the
+// key does nothing and a full graphics card, ?theme=light or dark the colours.
 // The program itself never loads this file.
 
 const options = new URLSearchParams(location.search);
@@ -226,7 +226,13 @@ const snapshot = () => ({
   },
   speech: isNew
     ? { state: "not_installed", model: "", device: "", message: null, notice: null }
-    : { state: "ready", model: "Roman Urdu Turbo", device: "NVIDIA T1200 Laptop GPU", message: null, notice: null },
+    : {
+        state: "ready",
+        model: "Roman Urdu Turbo",
+        device: "NVIDIA T1200 Laptop GPU",
+        message: null,
+        notice: scene === "trouble" ? "The graphics card is full right now, so speech runs on the processor." : null,
+      },
   language: isNew
     ? { state: "not_installed", model: "", device: "", message: null }
     : { state: "ready", model: "Qwen3.5 2B", device: "NVIDIA T1200 Laptop GPU", message: null },
@@ -238,7 +244,7 @@ const snapshot = () => ({
     { id: "insert", name: "Working in other apps", state: "granted", explanation: "Windows needs no permission for this.", action: "Restart as administrator" },
   ],
   problems: [],
-  out_of_reach: scene === "administrator" ? "Taskmgr" : null,
+  out_of_reach: scene === "trouble" ? "Taskmgr" : null,
   data_folder: "D:\\Bolo\\data",
   recommendation: { speech_model: "roman-urdu-turbo", language_model: "qwen3.5-2b", reason: "" },
 });

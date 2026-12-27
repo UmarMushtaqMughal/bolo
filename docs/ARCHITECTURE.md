@@ -79,7 +79,7 @@ any static web server to work on it with sample data; see the first lines of
 | System sound in meetings | WASAPI loopback | Core Audio tap (14.6+) | PulseAudio/PipeWire monitor |
 | Speech and language engine | CPU, Vulkan | Metal | CPU, Vulkan |
 | Network lock by the system | job object | no | no |
-| Goes first on a busy graphics card | yes | no | no |
+| Goes first on a busy graphics card, makes way on a full one | yes | no | no |
 | Tested on a real desktop | yes | **no**, compiled only | **no**, compiled only |
 
 ## Choices worth explaining
@@ -99,6 +99,12 @@ any static web server to work on it with sample data; see the first lines of
   worker's work first, and the language model's while somebody waits for a sentence. Files, meetings
   and notes wait their turn. A card that also draws a screen is left alone, because everything on
   that screen would stutter. *Settings → Speech → Go first on the graphics card* turns it off.
+- **A full graphics card.** When programs want more memory than a card has, Windows moves some of it
+  to normal memory, and a model that lost its place is ten times slower. So the speech model loads
+  first and is marked as important. The language model only goes to the card if there is room by
+  Windows' own count, because the graphics driver also promises memory that others will not give up.
+  Bolo keeps looking: if other programs fill the card later, the language model moves to the
+  processor within seconds, and back when there is room.
 - **Programs that run as administrator.** Windows hides every key from Bolo while one of them is in
   front, so holding the key would silently do nothing. Bolo notices such a program, says so once, and
   offers to restart itself as administrator.

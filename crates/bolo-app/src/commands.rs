@@ -186,6 +186,7 @@ fn cancel_dictation(state: App) {
 #[tauri::command(async)]
 fn try_mode(state: App, mode: Mode, text: String, context: Option<String>) -> Outcome {
     let config = state.config();
+    let _hold = state.language.hold(true);
     let client = if mode.kind == ModeKind::Raw {
         Err(bolo_core::llm::LlmError::Loading)
     } else {

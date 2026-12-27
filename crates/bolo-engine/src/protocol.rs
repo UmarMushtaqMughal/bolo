@@ -88,8 +88,10 @@ pub enum Event {
         device: String,
         window_seconds: u32,
         load_ms: u64,
-        /// Why the CPU is used although a GPU was asked for.
+        /// Why the CPU is used although there is a GPU.
         notice: Option<String>,
+        /// The GPU was full. It is worth looking again later.
+        waits_for_gpu: bool,
     },
     /// Text so far, for the live preview.
     Partial {

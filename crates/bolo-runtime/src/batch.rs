@@ -86,7 +86,7 @@ impl Batch {
     ) -> Result<Self> {
         let (sender, events) = mpsc::channel();
         let worker = launcher
-            .speech_worker(true, move |event| {
+            .speech_worker(true, false, move |event| {
                 let _ = sender.send(event);
             })
             .map_err(failed)?;

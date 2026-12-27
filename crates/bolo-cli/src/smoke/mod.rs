@@ -249,7 +249,7 @@ fn fallback(bench: &Bench) -> Result<Verdict> {
         bench.hardware.clone(),
         |_| {},
     );
-    service.configure(&settings, &NetworkConfig::default());
+    service.configure(&settings, &NetworkConfig::default(), true);
     let mode = modes::built_in()
         .into_iter()
         .find(|mode| mode.id == modes::CLEAN)
@@ -336,7 +336,11 @@ fn privacy(bench: &Bench) -> Result<Verdict> {
         bench.hardware.clone(),
         |_| {},
     );
-    language.configure(&bench.config.llm, &bench.config.network);
+    language.configure(
+        &bench.config.llm,
+        &bench.config.network,
+        bench.config.speech.go_first,
+    );
     let mode = modes::built_in()
         .into_iter()
         .find(|mode| mode.id == modes::CLEAN)

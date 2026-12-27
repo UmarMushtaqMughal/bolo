@@ -746,7 +746,9 @@ kbd {
     var(--lift);
 }
 
-.reach:not(:empty) {
+.notes:not(:empty) {
+  display: grid;
+  gap: 6px;
   margin: 26px 4px -8px;
   color: var(--marigold-text);
 }

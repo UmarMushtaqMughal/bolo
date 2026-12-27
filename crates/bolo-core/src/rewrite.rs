@@ -22,6 +22,8 @@ pub struct Outcome {
     /// Why the transcript was used unchanged, for the overlay and the history.
     pub notice: Option<String>,
     pub rewrite_ms: i64,
+    /// How fast the model wrote, or at most wrote if it was not done in time.
+    pub tokens_per_second: Option<u32>,
 }
 
 /// Turn a transcript into the final text for `mode`. `model` is the language
@@ -37,9 +39,9 @@ pub fn finish(
     let transcript = vocabulary.apply(heard.trim());
     let as_heard = |notice: Option<String>, rewrite_ms: i64| Outcome {
         text: transcript.clone(),
-        rewritten: false,
         notice,
         rewrite_ms,
+        ..Outcome::default()
     };
     if transcript.is_empty() || mode.kind == ModeKind::Raw {
         return as_heard(None, 0);
@@ -63,7 +65,7 @@ pub fn finish(
     };
 
     let limit = prompt::max_tokens(mode.kind, &transcript, context);
-    let timeout = Duration::from_millis(u64::from(settings.timeout_ms));
+    let timeout = patience(settings.timeout_ms, &transcript);
     let ask = |mode: &Mode, lane, timeout| {
         let messages = prompt::rewrite(mode, vocabulary, settings.strict, &transcript, context);
         model.complete(&messages, limit, lane, timeout)
@@ -89,16 +91,23 @@ pub fn finish(
     let reply = match reply {
         Ok(reply) => reply,
         Err(error) => {
-            let waited = match error {
-                LlmError::TimedOut(_) => i64::from(settings.timeout_ms),
-                _ => 0,
-            };
-            return as_heard(Some(not_rewritten(&error.to_string())), waited);
+            let mut outcome = as_heard(Some(not_rewritten(&error.to_string())), 0);
+            if let LlmError::TimedOut(_) = error {
+                let needed = transcript.chars().count() / CHARACTERS_PER_TOKEN;
+                outcome.rewrite_ms = timeout.as_millis() as i64;
+                outcome.tokens_per_second = Some((needed as f32 / timeout.as_secs_f32()) as u32);
+            }
+            return outcome;
         }
     };
     let rewrite_ms = reply.elapsed.as_millis() as i64;
+    let tokens_per_second = reply.tokens_per_second;
+    let as_heard = |reason: &str| Outcome {
+        tokens_per_second,
+        ..as_heard(Some(not_rewritten(reason)), rewrite_ms)
+    };
     if reply.truncated {
-        return as_heard(Some(not_rewritten("the reply was cut short")), rewrite_ms);
+        return as_heard("the reply was cut short");
     }
     match guard::review(
         mode.kind,
@@ -113,9 +122,23 @@ pub fn finish(
             rewritten: true,
             notice: None,
             rewrite_ms,
+            tokens_per_second,
         },
-        Err(reason) => as_heard(Some(not_rewritten(&reason.to_string())), rewrite_ms),
+        Err(reason) => as_heard(&reason.to_string()),
     }
+}
+
+/// Roughly, for Roman Urdu.
+const CHARACTERS_PER_TOKEN: usize = 2;
+
+/// The time in the settings is meant for a few sentences. A page takes longer to
+/// write, even on a fast computer.
+fn patience(timeout_ms: u32, transcript: &str) -> Duration {
+    const A_FEW_SENTENCES: usize = 600;
+    const MS_PER_CHARACTER: u64 = 25;
+    let more = transcript.chars().count().saturating_sub(A_FEW_SENTENCES) as u64;
+    let timeout = u64::from(timeout_ms);
+    Duration::from_millis((timeout + more * MS_PER_CHARACTER).min(timeout * 3))
 }
 
 fn not_rewritten(reason: &str) -> String {
@@ -174,6 +197,31 @@ mod tests {
         );
         assert_eq!(outcome.text, "Kya tum ne kal wali file bhej di thi ya nahi?");
         assert!(outcome.rewritten && outcome.notice.is_none());
+    }
+
+    #[test]
+    fn long_texts_get_more_time() {
+        assert_eq!(patience(12_000, "salam"), Duration::from_secs(12));
+        assert_eq!(patience(12_000, &"a".repeat(800)), Duration::from_secs(17));
+        assert_eq!(patience(12_000, &"a".repeat(9_000)), Duration::from_secs(36));
+    }
+
+    #[test]
+    fn the_speed_is_known_even_if_the_model_was_too_slow() {
+        let body = serde_json::json!({
+            "choices": [{ "message": { "content": "Too late." }, "finish_reason": "stop" }]
+        });
+        let url = serve("200 OK", body.to_string(), Duration::from_secs(3));
+        let model = LlmClient::new(Endpoint::LlamaCpp { url, api_key: None }, Reach::Loopback);
+        let settings = LlmConfig {
+            timeout_ms: 1_000,
+            ..LlmConfig::default()
+        };
+        let mode = mode(modes::CLEAN);
+        let outcome = finish(SPOKEN, None, &mode, &Vocabulary::default(), &settings, Ok(&model));
+        assert_eq!(outcome.text, SPOKEN);
+        assert_eq!(outcome.rewrite_ms, 1_000);
+        assert_eq!(outcome.tokens_per_second, Some(22), "44 characters in a second");
     }
 
     #[test]

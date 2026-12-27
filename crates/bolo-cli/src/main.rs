@@ -384,8 +384,9 @@ fn rewrite_text(paths: &Paths, mode: &str, context: Option<&str>, text: &str) ->
     let hardware = detect(paths, &launcher);
     let desktop: Arc<dyn Desktop> = Arc::new(bolo_platform::desktop());
     let language = LanguageService::new(launcher, paths.clone(), desktop, hardware, |_| {});
-    language.configure(&config.llm, &config.network);
+    language.configure(&config.llm, &config.network, config.speech.go_first);
     language.prepare(prompt::preamble(&mode, &config.vocabulary, config.llm.strict));
+    let _hold = language.hold(true);
     let client = language.client(std::time::Duration::from_secs(120));
     let outcome = rewrite::finish(
         text,

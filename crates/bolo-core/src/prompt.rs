@@ -101,7 +101,7 @@ fn truncate(text: &str, limit: usize) -> &str {
 /// Room for the answer. Fixing needs about the input again; rewriting needs more.
 pub fn max_tokens(kind: ModeKind, spoken: &str, context: Option<&str>) -> u32 {
     let characters = spoken.chars().count() + context.map_or(0, |text| text.chars().count());
-    // Roman Urdu costs roughly one token per two characters.
+    // Roughly one token per two characters of Roman Urdu.
     let estimate = characters as u32 / 2;
     match kind {
         ModeKind::Rewrite => (estimate * 2 + 160).min(2_048),

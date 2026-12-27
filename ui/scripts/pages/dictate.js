@@ -23,13 +23,13 @@ export function render(container, { open }) {
     mark.element,
   );
   const modes = h("div", { class: "chips", role: "radiogroup", "aria-label": "Mode" });
-  const reach = h("p", { class: "reach" });
+  const notes = h("div", { class: "notes" });
   const result = h("section", { class: "sheet result" });
   const summary = h("p", { class: "summary" });
 
   container.append(
     h("section", { class: "hero" }, h("div", { class: "hero-text" }, headline, detail, modes), button),
-    reach,
+    notes,
     result,
     summary,
   );
@@ -89,14 +89,19 @@ export function render(container, { open }) {
     );
   }
 
-  /** Windows hides the key from Bolo while some programs are in front. */
-  function drawReach() {
+  /** Why something does not work, or not as fast as usual. */
+  function drawNotes() {
     const program = state.out_of_reach;
     fill(
-      reach,
-      program && `The key does nothing while ${program} is in front, because ${program} runs as administrator. `,
+      notes,
       program &&
-        h("button", { type: "button", class: "link", onClick: restartAsAdministrator }, "Restart Bolo as administrator"),
+        h(
+          "p",
+          {},
+          `The key does nothing while ${program} is in front, because ${program} runs as administrator. `,
+          h("button", { type: "button", class: "link", onClick: restartAsAdministrator }, "Restart Bolo as administrator"),
+        ),
+      state.speech.notice && h("p", {}, state.speech.notice),
     );
   }
 
@@ -182,7 +187,7 @@ export function render(container, { open }) {
 
   drawStage();
   drawModes();
-  drawReach();
+  drawNotes();
   drawResult();
   drawSummary();
   findLast();
@@ -191,7 +196,8 @@ export function render(container, { open }) {
     watch("dictation", drawStage),
     watch("preview", () => BUSY.includes(state.dictation.stage) && drawStage()),
     watch("level", (level) => mark.setLevel(level)),
-    watch("out-of-reach", drawReach),
+    watch("out-of-reach", drawNotes),
+    watch("status", drawNotes),
     watch("config", () => {
       drawModes();
       drawStage();

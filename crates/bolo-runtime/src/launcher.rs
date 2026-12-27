@@ -48,13 +48,19 @@ impl Launcher {
         })
     }
 
+    /// With `keep_on_card`, Windows moves the memory of other programs off a
+    /// full graphics card before that of this worker.
     pub fn speech_worker(
         &self,
         background: bool,
+        keep_on_card: bool,
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> io::Result<Worker> {
         let mut command = Command::new(&self.program);
         command.arg(WORKER);
+        if keep_on_card {
+            command.env("GGML_VK_ENABLE_MEMORY_PRIORITY", "1");
+        }
         let worker = Worker::spawn(command, background, on_event)?;
         bolo_platform::desktop().adopt(worker.process_id);
         Ok(worker)

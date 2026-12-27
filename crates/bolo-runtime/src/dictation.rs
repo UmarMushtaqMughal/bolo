@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use bolo_audio::capture::{Capture, Source};
 use bolo_audio::{recorder, samples_to_ms, AudioError};
+use bolo_core::catalog::{self, Component};
 use bolo_core::config::{Config, HotkeyBehavior, InsertMethod};
 use bolo_core::hardware::Hardware;
 use bolo_core::history::{now_ms, Entry, EntryKind, History};
@@ -21,6 +22,7 @@ use bolo_core::modes::{ContextSource, Mode, ModeKind};
 use bolo_core::{prompt, rewrite, Paths};
 use bolo_engine::protocol::Event;
 use bolo_engine::segmenter::LoudnessDetector;
+use bolo_engine::Device;
 use bolo_platform::{Action, AppInfo, Desktop, HotkeyEvent, InsertOptions, PlatformError};
 use serde::Serialize;
 
@@ -39,6 +41,10 @@ const TOO_SHORT_MS: i64 = 220;
 /// The microphone stays open this long, so the next dictation starts at once.
 const KEEP_MICROPHONE: Duration = Duration::from_secs(20);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+/// How often Bolo looks whether other programs have filled the graphics card.
+const CHECK_PLACE: Duration = Duration::from_secs(5);
+/// How often a full graphics card is looked at again.
+const LOOK_FOR_ROOM: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,7 +95,11 @@ enum Input {
     Audio(Vec<f32>),
     AudioProblem(AudioError),
     Speech(Event),
-    Finished { text: String },
+    Finished {
+        text: String,
+    },
+    /// How full the graphics cards are now.
+    Devices(Vec<Device>),
     Quit,
 }
 
@@ -151,6 +161,9 @@ impl Dictation {
             last_level: Instant::now(),
             last_text: String::new(),
             cancel_bound: false,
+            gpus: Vec::new(),
+            checked_place: Instant::now(),
+            looked_for_room: Instant::now(),
         };
         let thread = std::thread::Builder::new()
             .name("bolo-dictation".into())
@@ -328,6 +341,9 @@ struct Machine {
     last_level: Instant,
     last_text: String,
     cancel_bound: bool,
+    gpus: Vec<Device>,
+    checked_place: Instant,
+    looked_for_room: Instant,
 }
 
 impl Machine {
@@ -403,6 +419,7 @@ impl Machine {
                 self.last_text = text;
                 self.update_cancel_key();
             }
+            Input::Devices(devices) => self.move_to_gpu(&devices),
             Input::Quit => {}
         }
     }
@@ -438,20 +455,80 @@ impl Machine {
 
     fn apply_settings(&mut self, hardware: &Hardware) {
         let config = self.config();
+        self.gpus.clone_from(&hardware.gpus);
         self.speech.configure(&config.speech, hardware);
-        self.services.language.configure(&config.llm, &config.network);
+        self.services
+            .language
+            .configure(&config.llm, &config.network, config.speech.go_first);
         // Another microphone may have been chosen.
         if !self.is_recording() {
             self.microphone = None;
         }
         let _ = self.speech.prepare();
-        let mode = config.mode_for_app(None);
-        if mode.kind != ModeKind::Raw {
-            self.services
-                .language
-                .prepare(prompt::preamble(mode, &config.vocabulary, config.llm.strict));
-        }
+        self.prepare_language(config.mode_for_app(None));
         self.report_speech();
+    }
+
+    /// Have the language model ready for `mode`, if it needs one. The speech
+    /// model loads first: it gains the most from the graphics card, and only then
+    /// can the other one see whether there is room for both.
+    fn prepare_language(&self, mode: &Mode) {
+        if mode.kind == ModeKind::Raw || self.speech.is_loading() {
+            return;
+        }
+        let config = self.config();
+        self.services
+            .language
+            .prepare(prompt::preamble(mode, &config.vocabulary, config.llm.strict));
+    }
+
+    /// A model that found the graphics card full runs on the processor, which
+    /// takes several times longer. Other programs come and go, so look again.
+    fn look_for_room(&mut self) {
+        let waits = self.speech.waits_for_gpu() || self.services.language.waits_for_gpu();
+        if !waits || self.looked_for_room.elapsed() < LOOK_FOR_ROOM {
+            return;
+        }
+        self.looked_for_room = Instant::now();
+        if let Some(gpus) = self.gpus_now() {
+            self.move_to_gpu(&gpus);
+            return;
+        }
+        // Only the engine can tell on this system.
+        let Some(engine) = catalog::engine(Component::Speech) else {
+            return;
+        };
+        let folder = engine.folder(&self.services.paths);
+        let (launcher, inputs) = (self.services.launcher.clone(), self.inputs.clone());
+        std::thread::spawn(move || {
+            let _ = inputs.send(Input::Devices(launcher.devices(&folder)));
+        });
+    }
+
+    /// The graphics cards with their free memory, if the system tells it.
+    fn gpus_now(&self) -> Option<Vec<Device>> {
+        self.gpus
+            .iter()
+            .map(|gpu| {
+                let in_use = self.services.desktop.graphics_memory_in_use(&gpu.description)?;
+                Some(Device {
+                    memory_free: gpu.memory_total.saturating_sub(in_use),
+                    ..gpu.clone()
+                })
+            })
+            .collect()
+    }
+
+    fn move_to_gpu(&mut self, devices: &[Device]) {
+        if !self.takes.is_empty() {
+            return;
+        }
+        // Speech gains the most. The language model gets its turn next time.
+        if self.speech.move_to_gpu(devices) {
+            self.report_speech();
+        } else if self.services.language.leave_for_gpu(devices) {
+            self.prepare_language(self.config().mode_for_app(None));
+        }
     }
 
     fn report_speech(&self) {
@@ -492,10 +569,7 @@ impl Machine {
             self.fail(&mode.name, problem);
             return;
         }
-        if mode.kind != ModeKind::Raw {
-            let preamble = prompt::preamble(&mode, &config.vocabulary, config.llm.strict);
-            self.services.language.prepare(preamble);
-        }
+        self.prepare_language(&mode);
         if let Err(problem) = self.open_microphone(config.audio.microphone.clone()) {
             self.fail(&mode.name, problem.to_string());
             return;
@@ -683,7 +757,13 @@ impl Machine {
 
     fn on_speech(&mut self, event: Event) {
         match event {
-            Event::Loaded { .. } => self.report_speech(),
+            Event::Loaded { .. } => {
+                self.report_speech();
+                match self.takes.back() {
+                    Some(take) => self.prepare_language(&take.mode),
+                    None => self.prepare_language(self.config().mode_for_app(None)),
+                }
+            }
             Event::Partial { id, text } => {
                 let wanted = self.config().interface.live_preview;
                 if wanted && self.takes.front().is_some_and(|take| take.id == id) {
@@ -826,6 +906,14 @@ impl Machine {
         if self.takes.is_empty() {
             self.speech.unload_if_idle(config.speech.unload_after_minutes);
             self.services.language.maintain();
+            if self.checked_place.elapsed() > CHECK_PLACE {
+                self.checked_place = Instant::now();
+                let mode = config.mode_for_app(None);
+                self.services
+                    .language
+                    .check_place(|| prompt::preamble(mode, &config.vocabulary, config.llm.strict));
+            }
+            self.look_for_room();
         }
     }
 }
@@ -926,28 +1014,24 @@ impl Finisher {
             .and_then(|answer| answer.recv_timeout(Duration::from_millis(1_500)).ok())
             .flatten();
 
-        let client = if mode.kind == ModeKind::Raw {
-            Err(LlmError::Loading)
-        } else {
-            self.stage(Stage::Rewriting, &mode.name, String::new());
-            let patience = Duration::from_millis(u64::from(config.llm.timeout_ms));
-            self.language.client(patience)
+        let outcome = {
+            let _hold = self.language.hold(true);
+            let client = if mode.kind == ModeKind::Raw {
+                Err(LlmError::Loading)
+            } else {
+                self.stage(Stage::Rewriting, &mode.name, String::new());
+                let patience = Duration::from_millis(u64::from(config.llm.timeout_ms));
+                self.language.client(patience)
+            };
+            rewrite::finish(
+                &job.heard,
+                context.as_deref(),
+                mode,
+                &config.vocabulary,
+                &config.llm,
+                client.as_ref().map_err(Clone::clone),
+            )
         };
-        let go_first = config.speech.go_first && client.is_ok();
-        if go_first {
-            self.language.go_first(true);
-        }
-        let outcome = rewrite::finish(
-            &job.heard,
-            context.as_deref(),
-            mode,
-            &config.vocabulary,
-            &config.llm,
-            client.as_ref().map_err(Clone::clone),
-        );
-        if go_first {
-            self.language.go_first(false);
-        }
 
         let mut text = outcome.text.clone();
         if config.output.trailing_space && !text.ends_with(char::is_whitespace) {
@@ -1006,6 +1090,11 @@ impl Finisher {
         (self.observer)(Update::Finished {
             entry: Box::new(entry),
         });
+        // The text is in place; there is time to put things right.
+        self.language.check_speed(
+            outcome.tokens_per_second,
+            prompt::preamble(mode, &config.vocabulary, config.llm.strict),
+        );
         outcome.text
     }
 }

@@ -34,6 +34,20 @@ no screen.
 
 The same speech took 12 to 14 s on the busy processor.
 
+It also matters who has the card's memory. Whole dictations in the app while other programs held
+2.2 GB of the 4 GB, before and after Bolo learned to deal with that (see
+[ARCHITECTURE.md](ARCHITECTURE.md)):
+
+| Situation | Before | Now |
+|---|---|---|
+| First sentence after a start | 5 to 24 s | 2.8 s |
+| The next ones, language model on the processor | 5 s | **1.3 s** |
+| Two more programs claim 3 GB | 11 to 12 s | **1.2 to 1.5 s** |
+| Room again, both models on the card | | 1.0 s |
+
+The language model writes 59 tokens a second on the card when it goes first, 11 to 23 when the card
+is shared out, 8 or fewer when the card is too full, and 22 on the busy processor.
+
 ## Length of the Whisper window
 
 Whisper always computes a full window, however short the sentence. Roman Urdu Turbo (Q5_K_M) on the

@@ -166,8 +166,20 @@ impl Desktop for OnlyTestWindow {
         self.0.adopt(process_id);
     }
 
-    fn go_first(&self, process_id: u32, card: &str, first: bool) {
-        self.0.go_first(process_id, card, first);
+    fn may_go_first(&self, card: &str) -> bool {
+        self.0.may_go_first(card)
+    }
+
+    fn go_first(&self, process_id: u32, first: bool) {
+        self.0.go_first(process_id, first);
+    }
+
+    fn graphics_memory_in_use(&self, card: &str) -> Option<u64> {
+        self.0.graphics_memory_in_use(card)
+    }
+
+    fn graphics_memory_moved_off(&self, card: &str, process_id: u32) -> Option<u64> {
+        self.0.graphics_memory_moved_off(card, process_id)
     }
 
     fn set_start_with_system(&self, _enabled: bool) -> bolo_platform::Result<()> {

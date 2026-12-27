@@ -66,6 +66,9 @@ pub struct Completion {
     pub elapsed: Duration,
     /// The reply hit the token limit and is incomplete.
     pub truncated: bool,
+    /// How fast the reply was written, if the server says so and the reply was
+    /// long enough to tell.
+    pub tokens_per_second: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +84,22 @@ pub struct LlmClient {
 #[derive(Deserialize)]
 struct ChatReply {
     choices: Vec<ChatChoice>,
+    /// Only llama.cpp sends this.
+    #[serde(default)]
+    timings: Timings,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Timings {
+    predicted_n: u32,
+    predicted_per_second: f64,
+}
+
+impl Timings {
+    fn speed(&self) -> Option<u32> {
+        (self.predicted_n >= 5).then_some(self.predicted_per_second as u32)
+    }
 }
 
 #[derive(Deserialize)]
@@ -155,7 +174,7 @@ impl LlmClient {
         timeout: Duration,
     ) -> Result<Completion, LlmError> {
         let started = Instant::now();
-        let (text, stop_reason) = match &self.endpoint {
+        let (text, stop_reason, tokens_per_second) = match &self.endpoint {
             Endpoint::Ollama { model, .. } => {
                 if model.is_empty() {
                     return Err(LlmError::NoModelChosen);
@@ -169,7 +188,7 @@ impl LlmClient {
                     "options": { "temperature": 0, "num_predict": max_tokens, "num_ctx": 8192 },
                 });
                 let reply: OllamaReply = self.post("/api/chat", &body, timeout)?;
-                (reply.message.content, reply.done_reason)
+                (reply.message.content, reply.done_reason, None)
             }
             Endpoint::LlamaCpp { .. } => {
                 let body = json!({
@@ -182,24 +201,29 @@ impl LlmClient {
                     "chat_template_kwargs": { "enable_thinking": false },
                 });
                 let reply: ChatReply = self.post("/v1/chat/completions", &body, timeout)?;
+                let speed = reply.timings.speed();
                 let choice = reply.choices.into_iter().next().ok_or(LlmError::BadReply)?;
-                (choice.message.content, choice.finish_reason)
+                (choice.message.content, choice.finish_reason, speed)
             }
         };
         Ok(Completion {
             text: text.ok_or(LlmError::BadReply)?,
             elapsed: started.elapsed(),
             truncated: stop_reason.as_deref() == Some("length"),
+            tokens_per_second,
         })
     }
 
     /// Have the server read a prompt prefix ahead of time, so the first
-    /// dictation in a mode is as fast as the next ones.
-    pub fn warm_up(&self, prefix: &[Message]) -> Result<(), LlmError> {
+    /// dictation in a mode is as fast as the next ones. It also has to write a
+    /// few words: a graphics card prepares separate programs for that.
+    pub fn warm_up(&self, prefix: &[Message]) -> Result<Completion, LlmError> {
         let mut messages = prefix.to_vec();
-        messages.push(Message::new("user", "<speech>\nok\n</speech>"));
-        self.complete(&messages, 1, Lane::Dictation, Duration::from_secs(90))
-            .map(|_| ())
+        messages.push(Message::new(
+            "user",
+            "<speech>\nji bilkul main kal subah das baje tak aa jaoon ga\n</speech>",
+        ));
+        self.complete(&messages, 10, Lane::Dictation, Duration::from_secs(90))
     }
 
     fn get(&self, path: &str, timeout: Duration) -> Result<Value, LlmError> {
@@ -354,11 +378,13 @@ mod tests {
     fn replies_are_read_from_both_servers() {
         let url = serve(
             "200 OK",
-            r#"{"choices":[{"message":{"content":"Salam."},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[{"message":{"content":"Salam."},"finish_reason":"stop"}],
+                "timings":{"predicted_n":12,"predicted_per_second":58.7}}"#,
             Duration::ZERO,
         );
         let reply = ask(&llama(url), 4_000).unwrap();
         assert_eq!((reply.text.as_str(), reply.truncated), ("Salam.", false));
+        assert_eq!(reply.tokens_per_second, Some(58));
 
         let url = serve(
             "200 OK",

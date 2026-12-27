@@ -25,6 +25,14 @@ use serde::Serialize;
 use crate::launcher::{hide_console, Launcher};
 
 const START_TIMEOUT: Duration = Duration::from_secs(120);
+/// Tokens per second. A GPU slower than this keeps part of the model in normal
+/// memory, because other programs fill the card. The CPU is faster then.
+const SLOWEST_GPU: u32 = 12;
+/// More than this is never in normal memory while the model has its place on the
+/// GPU: about 100 MB are, for exchanging data.
+const MOVED_OFF: u64 = 300 << 20;
+/// After moving, the model stays where it is for at least this long.
+const SETTLE: Duration = Duration::from_secs(60);
 /// Context for dictation plus one background task.
 const CONTEXT_TOKENS: u32 = 12_288;
 
@@ -51,6 +59,10 @@ struct Server {
     process: Child,
     url: String,
     api_key: String,
+    started: Instant,
+    on_gpu: bool,
+    /// It runs on the CPU only because the GPU was full.
+    waits_for_gpu: bool,
 }
 
 impl Drop for Server {
@@ -74,6 +86,14 @@ struct State {
     warmed: Option<String>,
     warming: bool,
     last_used: Instant,
+    /// How many are using the model, see [`Hold`].
+    holds: u32,
+    /// How many of them somebody is waiting for.
+    urgent: u32,
+    /// Whether urgent work goes before other programs on the GPU.
+    go_first: bool,
+    /// The GPU turned out to be too full. The next start uses the CPU.
+    is_crowded: bool,
 }
 
 struct Shared {
@@ -88,6 +108,25 @@ struct Shared {
 #[derive(Clone)]
 pub struct LanguageService {
     shared: Arc<Shared>,
+}
+
+/// Keeps the model where it is while it is being used.
+#[must_use]
+pub struct Hold {
+    service: LanguageService,
+    urgent: bool,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut state = self.service.lock();
+        state.last_used = Instant::now();
+        state.holds -= 1;
+        if self.urgent {
+            state.urgent -= 1;
+            self.service.set_priority(&state);
+        }
+    }
 }
 
 /// The configured model, or the best one that is installed.
@@ -140,6 +179,10 @@ impl LanguageService {
                     warmed: None,
                     warming: false,
                     last_used: Instant::now(),
+                    holds: 0,
+                    urgent: 0,
+                    go_first: false,
+                    is_crowded: false,
                 }),
                 changed: Condvar::new(),
             }),
@@ -167,13 +210,15 @@ impl LanguageService {
         }
     }
 
-    pub fn configure(&self, config: &LlmConfig, network: &NetworkConfig) {
+    /// `go_first` lets urgent work go before other programs on the GPU.
+    pub fn configure(&self, config: &LlmConfig, network: &NetworkConfig, go_first: bool) {
         let reach = if network.allow_lan {
             Reach::LocalNetwork
         } else {
             Reach::Loopback
         };
         let mut state = self.lock();
+        state.go_first = go_first;
         let same_server = state.config.provider == config.provider
             && state.config.model == config.model
             && state.config.device == config.device
@@ -189,6 +234,7 @@ impl LanguageService {
         state.generation += 1;
         state.warmed = None;
         state.problem = None;
+        state.is_crowded = false;
         let old = state.server.take();
         let status = if config.provider == LlmProvider::Off {
             LanguageStatus::Off
@@ -235,8 +281,85 @@ impl LanguageService {
             } else {
                 service.check_server(generation);
             }
-            service.warm_up(generation, &preamble, fingerprint);
+            let speed = {
+                // The first sentence has to wait for this.
+                let _hold = service.hold(true);
+                service.warm_up(generation, &preamble, fingerprint)
+            };
+            service.check_speed(speed, preamble);
         });
+    }
+
+    /// Move the model to the CPU if it wrote so slowly that the GPU must be too
+    /// full for it. `preamble` is for the next dictation.
+    pub fn check_speed(&self, tokens_per_second: Option<u32>, preamble: Vec<Message>) {
+        if tokens_per_second.is_some_and(|speed| speed < SLOWEST_GPU) {
+            self.leave_gpu(preamble);
+        }
+    }
+
+    /// Called now and then. Other programs may have filled the GPU, and it is
+    /// better to notice before the next dictation than by being slow.
+    pub fn check_place(&self, preamble: impl FnOnce() -> Vec<Message>) {
+        let moved_off = {
+            let state = self.lock();
+            match (&state.server, &state.status) {
+                (Some(server), LanguageStatus::Ready { device, .. }) if server.on_gpu => self
+                    .shared
+                    .desktop
+                    .graphics_memory_moved_off(device, server.process.id()),
+                _ => None,
+            }
+        };
+        if moved_off.is_some_and(|bytes| bytes > MOVED_OFF) {
+            self.leave_gpu(preamble());
+        }
+    }
+
+    fn leave_gpu(&self, preamble: Vec<Message>) {
+        {
+            let mut state = self.lock();
+            let is_movable = state.config.device == ComputeDevice::Auto
+                && state.holds == 0
+                && state.server.as_ref().is_some_and(|server| server.on_gpu);
+            // Without enough normal memory, slow is better than nothing.
+            let has_room = choose_model(&state.config, &self.shared.paths, &state.hardware)
+                .is_ok_and(|model| hardware::memory_warning(model, hardware::available_memory()).is_none());
+            if !is_movable || !has_room {
+                return;
+            }
+            state.is_crowded = true;
+        }
+        self.stop();
+        self.prepare(preamble);
+    }
+
+    /// Use the model until the result is dropped. Meanwhile it is neither
+    /// unloaded nor moved. If the work is urgent, because somebody waits for a
+    /// sentence, it also goes before other programs on the GPU.
+    pub fn hold(&self, urgent: bool) -> Hold {
+        let mut state = self.lock();
+        state.holds += 1;
+        if urgent {
+            state.urgent += 1;
+            self.set_priority(&state);
+        }
+        drop(state);
+        Hold {
+            service: self.clone(),
+            urgent,
+        }
+    }
+
+    fn set_priority(&self, state: &State) {
+        let (Some(server), LanguageStatus::Ready { device, .. }) = (&state.server, &state.status) else {
+            return;
+        };
+        if server.on_gpu && state.go_first && self.shared.desktop.may_go_first(device) {
+            self.shared
+                .desktop
+                .go_first(server.process.id(), state.urgent > 0);
+        }
     }
 
     /// A client for the running model, waiting up to `patience` if it is just
@@ -267,15 +390,6 @@ impl LanguageService {
                 .clone()
                 .unwrap_or_else(|| LlmError::Server(message.clone()))),
             LanguageStatus::Stopped | LanguageStatus::Starting => Err(LlmError::Loading),
-        }
-    }
-
-    /// While somebody waits for the answer, the model may go before other
-    /// programs on the graphics card. Long notes must not.
-    pub fn go_first(&self, first: bool) {
-        let state = self.lock();
-        if let (Some(server), LanguageStatus::Ready { device, .. }) = (&state.server, &state.status) {
-            self.shared.desktop.go_first(server.process.id(), device, first);
         }
     }
 
@@ -336,29 +450,33 @@ impl LanguageService {
         self.set_status(state, status);
     }
 
-    fn warm_up(&self, generation: u64, preamble: &[Message], fingerprint: String) {
+    /// Returns how fast the model writes.
+    fn warm_up(&self, generation: u64, preamble: &[Message], fingerprint: String) -> Option<u32> {
         let client = {
             let state = self.lock();
             let ready = matches!(state.status, LanguageStatus::Ready { .. });
-            let needed = state.warmed.as_ref() != Some(&fingerprint);
+            let needed = !preamble.is_empty() && state.warmed.as_ref() != Some(&fingerprint);
             (ready && needed && state.generation == generation)
                 .then(|| endpoint(&state).map(|endpoint| LlmClient::new(endpoint, state.reach)))
                 .flatten()
         };
-        let warmed = client.is_some_and(|client| client.warm_up(preamble).is_ok());
+        let reply = client.and_then(|client| client.warm_up(preamble).ok());
         let mut state = self.lock();
         state.warming = false;
-        if warmed && state.generation == generation {
-            state.warmed = Some(fingerprint);
+        if state.generation != generation {
+            return None;
         }
+        let reply = reply?;
+        state.warmed = Some(fingerprint);
+        reply.tokens_per_second
     }
 
     fn start_server(&self, generation: u64) {
-        let (config, hardware) = {
+        let (config, hardware, is_crowded) = {
             let state = self.lock();
-            (state.config.clone(), state.hardware.clone())
+            (state.config.clone(), state.hardware.clone(), state.is_crowded)
         };
-        let result = self.launch(&config, &hardware);
+        let result = self.launch(&config, &hardware, is_crowded);
         let mut state = self.lock();
         if state.generation != generation {
             // Settings changed meanwhile; `result` is dropped and its process ends.
@@ -376,12 +494,14 @@ impl LanguageService {
             Err(LaunchError::Failed(message)) => LanguageStatus::Unavailable { message },
         };
         self.set_status(state, status);
+        self.set_priority(&self.lock());
     }
 
     fn launch(
         &self,
         config: &LlmConfig,
         hardware: &Hardware,
+        is_crowded: bool,
     ) -> Result<(Server, String, String), LaunchError> {
         let paths = &self.shared.paths;
         let program = catalog::engine(Component::LanguageServer)
@@ -396,10 +516,20 @@ impl LanguageService {
             return Err(LaunchError::Failed(warning));
         }
 
-        let gpu = catalog::engine(Component::Speech)
-            .filter(|_| config.device != ComputeDevice::Cpu)
+        let mut devices = catalog::engine(Component::Speech)
+            .filter(|_| config.device != ComputeDevice::Cpu && !is_crowded)
             .map(|engine| self.shared.launcher.devices(&engine.folder(paths)))
-            .and_then(|devices| choose_gpu(&devices, model.bytes, config.device));
+            .unwrap_or_default();
+        for device in &mut devices {
+            // The graphics driver promises memory that others will not give up.
+            if let Some(in_use) = self.shared.desktop.graphics_memory_in_use(&device.description) {
+                let free = device.memory_total.saturating_sub(in_use);
+                device.memory_free = device.memory_free.min(free);
+            }
+        }
+        let gpu = choose_gpu(&devices, model.bytes, config.device);
+        let waits_for_gpu =
+            is_crowded || (gpu.is_none() && is_gpu_full(&devices, model.bytes, config.device));
         let mut attempts = Vec::new();
         if let Some(gpu) = gpu {
             attempts.push(Some(gpu));
@@ -408,7 +538,9 @@ impl LanguageService {
         let mut failure = String::new();
         for device in attempts {
             match self.run_server(&program, model, device.as_ref(), hardware) {
-                Ok(server) => {
+                Ok(mut server) => {
+                    server.on_gpu = device.is_some();
+                    server.waits_for_gpu = waits_for_gpu;
                     let device = device.map_or_else(|| "CPU".to_owned(), |device| device.description);
                     return Ok((server, model.name.into(), device));
                 }
@@ -473,6 +605,9 @@ impl LanguageService {
             process,
             url: format!("http://127.0.0.1:{port}"),
             api_key,
+            started: Instant::now(),
+            on_gpu: false,
+            waits_for_gpu: false,
         };
 
         let client = LlmClient::new(server_endpoint(&server), Reach::Loopback);
@@ -510,7 +645,9 @@ impl LanguageService {
         let is_over = {
             let mut state = self.lock();
             let minutes = u64::from(state.config.unload_after_minutes);
-            let is_idle = minutes > 0 && state.last_used.elapsed() > Duration::from_secs(minutes * 60);
+            let is_idle = minutes > 0
+                && state.holds == 0
+                && state.last_used.elapsed() > Duration::from_secs(minutes * 60);
             let has_ended = state
                 .server
                 .as_mut()
@@ -520,6 +657,37 @@ impl LanguageService {
         if is_over {
             self.stop();
         }
+    }
+
+    /// The model is on the CPU only because the GPU was full.
+    pub fn waits_for_gpu(&self) -> bool {
+        self.lock()
+            .server
+            .as_ref()
+            .is_some_and(|server| server.waits_for_gpu)
+    }
+
+    /// Unload the model if the GPU has room for it now, so that the next
+    /// [`Self::prepare`] loads it there. Not while it is being used.
+    pub fn leave_for_gpu(&self, devices: &[Device]) -> bool {
+        {
+            let mut state = self.lock();
+            let is_waiting = state.holds == 0
+                && state
+                    .server
+                    .as_ref()
+                    .is_some_and(|server| server.waits_for_gpu && server.started.elapsed() > SETTLE);
+            let has_room = || {
+                choose_model(&state.config, &self.shared.paths, &state.hardware)
+                    .is_ok_and(|model| choose_gpu(devices, model.bytes, state.config.device).is_some())
+            };
+            if !is_waiting || !has_room() {
+                return false;
+            }
+            state.is_crowded = false;
+        }
+        self.stop();
+        true
     }
 }
 
@@ -550,9 +718,26 @@ fn endpoint(state: &State) -> Option<Endpoint> {
     }
 }
 
+/// The model and what it needs to work with, in bytes.
+fn gpu_memory_needed(model_bytes: u64) -> u64 {
+    model_bytes + model_bytes / 10 + (200 << 20)
+}
+
+/// Whether the model would run on a GPU if other programs left some memory.
+fn is_gpu_full(devices: &[Device], model_bytes: u64, choice: ComputeDevice) -> bool {
+    let needed = gpu_memory_needed(model_bytes);
+    choice == ComputeDevice::Auto
+        && devices.iter().any(|device| {
+            device.is_gpu
+                && !device.is_integrated
+                && device.memory_total >= needed
+                && device.memory_free < needed
+        })
+}
+
 /// A GPU that still has room next to the speech model.
 fn choose_gpu(devices: &[Device], model_bytes: u64, choice: ComputeDevice) -> Option<Device> {
-    let needed = model_bytes + model_bytes / 10 + (420 << 20);
+    let needed = gpu_memory_needed(model_bytes);
     devices
         .iter()
         .filter(|device| device.is_gpu && (!device.is_integrated || device.kind == "metal"))
@@ -620,11 +805,16 @@ mod tests {
             choose_gpu(&devices, model, ComputeDevice::Auto).unwrap().name,
             "Vulkan1"
         );
-        let full = [device("Vulkan0", true, 16_000), device("Vulkan1", false, 1_200)];
+        let mut full = devices.clone();
+        full[1].memory_free = 1_200 << 20;
         assert!(
             choose_gpu(&full, model, ComputeDevice::Auto).is_none(),
             "falls back to the CPU"
         );
+        assert!(is_gpu_full(&full, model, ComputeDevice::Auto), "and looks again");
+        assert!(!is_gpu_full(&devices, model, ComputeDevice::Auto));
+        let small = [device("Vulkan0", true, 16_000), device("Vulkan1", false, 1_200)];
+        assert!(!is_gpu_full(&small, model, ComputeDevice::Auto), "never fits");
         assert!(
             choose_gpu(&full, model, ComputeDevice::Gpu).is_some(),
             "unless it is demanded"
@@ -667,7 +857,7 @@ mod tests {
             llama_cpp_url: serve(),
             ..LlmConfig::default()
         };
-        service.configure(&config, &NetworkConfig::default());
+        service.configure(&config, &NetworkConfig::default(), true);
         service.prepare(Vec::new());
         assert!(service.client(Duration::from_secs(20)).is_ok());
         assert!(matches!(service.status(), LanguageStatus::Ready { model, .. } if model == "my-model"));
@@ -679,7 +869,7 @@ mod tests {
             .unwrap()
             .port();
         config.llama_cpp_url = format!("http://127.0.0.1:{port}");
-        service.configure(&config, &NetworkConfig::default());
+        service.configure(&config, &NetworkConfig::default(), true);
         service.prepare(Vec::new());
         assert!(matches!(
             service.client(Duration::from_secs(20)),

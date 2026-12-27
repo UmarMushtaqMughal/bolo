@@ -645,9 +645,17 @@ fn load(request: &LoadRequest) -> LoadResult {
         .flatten()
         .unwrap_or(gguf::FULL_WINDOW_SECONDS);
 
-    let gpu = choose_gpu(&engine.devices(), request);
+    let devices = engine.devices();
+    let gpu = choose_gpu(&devices, request);
+    let waits_for_gpu = gpu.is_none() && is_gpu_full(&devices, request);
     let mut notice = None;
-    if request.device == DeviceChoice::Gpu && gpu.is_none() {
+    if waits_for_gpu {
+        notice = Some(
+            "The graphics card is full right now, so speech runs on the processor and takes longer. \
+             Bolo moves back when there is room."
+                .to_owned(),
+        );
+    } else if request.device == DeviceChoice::Gpu && gpu.is_none() {
         notice = Some("No suitable GPU was found, so speech runs on the CPU.".to_owned());
     }
     let on_gpu = gpu.map(|index| prepare(&engine, request, Backend::Auto, Some(index)));
@@ -675,6 +683,7 @@ fn load(request: &LoadRequest) -> LoadResult {
         window_seconds,
         load_ms: started.elapsed().as_millis() as u64,
         notice,
+        waits_for_gpu,
     };
     Ok((
         Loaded {
@@ -701,13 +710,30 @@ fn prepare(
     Ok((model, session))
 }
 
+/// The model and what it needs to work with, in bytes.
+fn gpu_memory_needed(request: &LoadRequest) -> u64 {
+    let size = std::fs::metadata(&request.model).map_or(0, |file| file.len());
+    size + size / 4 + (200 << 20)
+}
+
+/// Whether the model would run on a GPU if other programs left some memory.
+fn is_gpu_full(devices: &[Device], request: &LoadRequest) -> bool {
+    let needed = gpu_memory_needed(request);
+    request.device == DeviceChoice::Auto
+        && devices.iter().any(|device| {
+            device.is_gpu
+                && !device.is_integrated
+                && device.memory_total >= needed
+                && device.memory_free < needed
+        })
+}
+
 /// A discrete GPU with room for the model, as an engine device index.
-fn choose_gpu(devices: &[Device], request: &LoadRequest) -> Option<i32> {
+pub fn choose_gpu(devices: &[Device], request: &LoadRequest) -> Option<i32> {
     if request.device == DeviceChoice::Cpu {
         return None;
     }
-    let size = std::fs::metadata(&request.model).map_or(0, |file| file.len());
-    let needed = size + size / 4 + (200 << 20);
+    let needed = gpu_memory_needed(request);
     let has_room = |device: &&Device| device.memory_free >= needed || request.device == DeviceChoice::Gpu;
     devices
         .iter()
@@ -828,12 +854,21 @@ mod tests {
         ];
         assert_eq!(choose_gpu(&laptop, &request(DeviceChoice::Auto)), Some(1));
         assert_eq!(choose_gpu(&laptop, &request(DeviceChoice::Cpu)), None);
-        let full = [device(0, "vulkan", true, 16_000), device(1, "vulkan", false, 100)];
+        let tiny = [device(0, "vulkan", true, 16_000), device(1, "vulkan", false, 100)];
         assert_eq!(
-            choose_gpu(&full, &request(DeviceChoice::Auto)),
+            choose_gpu(&tiny, &request(DeviceChoice::Auto)),
             None,
             "no room, use the CPU"
         );
+        assert!(
+            !is_gpu_full(&tiny, &request(DeviceChoice::Auto)),
+            "it will never have room"
+        );
+        let mut full = laptop.clone();
+        full[1].memory_free = 100 << 20;
+        assert_eq!(choose_gpu(&full, &request(DeviceChoice::Auto)), None);
+        assert!(is_gpu_full(&full, &request(DeviceChoice::Auto)));
+        assert!(!is_gpu_full(&full, &request(DeviceChoice::Cpu)));
         let mac = [device(0, "metal", true, 9_000)];
         assert_eq!(choose_gpu(&mac, &request(DeviceChoice::Auto)), Some(0));
         std::fs::remove_file(model).unwrap();

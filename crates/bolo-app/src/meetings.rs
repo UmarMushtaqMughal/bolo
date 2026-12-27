@@ -223,6 +223,9 @@ pub fn write_notes(
 ) -> Result<(), String> {
     report(0.0);
     let config = state.config();
+    // A long meeting can take longer than the time after which an idle model
+    // is unloaded.
+    let _hold = state.language.hold(false);
     // Starts the language model if it is not running.
     state.language.prepare(Vec::new());
     let client = state

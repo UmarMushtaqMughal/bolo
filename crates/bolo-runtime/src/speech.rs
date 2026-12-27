@@ -11,7 +11,7 @@ use bolo_core::vocabulary::Vocabulary;
 use bolo_core::Paths;
 use bolo_engine::client::Worker;
 use bolo_engine::protocol::{DeviceChoice, Event, FailureKind, LoadRequest, Request};
-use bolo_engine::RunOptions;
+use bolo_engine::{worker, Device, RunOptions};
 use bolo_platform::Desktop as _;
 use serde::Serialize;
 
@@ -36,6 +36,7 @@ pub enum SpeechStatus {
         window_seconds: u32,
         load_ms: u64,
         notice: Option<String>,
+        waits_for_gpu: bool,
     },
     Failed {
         message: String,
@@ -181,15 +182,6 @@ struct State {
     last_used: Option<Instant>,
 }
 
-impl State {
-    /// This worker only works while somebody waits, so it may always go first.
-    fn set_priority(&self) {
-        if let (Some(worker), SpeechStatus::Ready { device, .. }) = (&self.worker, &self.status) {
-            bolo_platform::desktop().go_first(worker.process_id, device, self.go_first);
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct SpeechService {
     shared: Arc<Shared>,
@@ -230,12 +222,17 @@ impl SpeechService {
             let request = load_request(config, &model, &self.shared.paths, hardware, true)?;
             Ok((model, request))
         });
+        let go_first = config.go_first
+            && hardware
+                .discrete_gpu()
+                .is_some_and(|gpu| bolo_platform::desktop().may_go_first(&gpu.description));
         let mut state = self.lock();
-        state.go_first = config.go_first;
+        let order_changed = std::mem::replace(&mut state.go_first, go_first) != go_first;
         match wanted {
             Ok((model, request)) => {
                 let changed = state.wanted.as_ref().is_none_or(|(_, current)| {
-                    current.model != request.model
+                    order_changed
+                        || current.model != request.model
                         || current.device != request.device
                         || current.threads != request.threads
                         || current.window_seconds != request.window_seconds
@@ -244,8 +241,6 @@ impl SpeechService {
                 state.wanted = Some((model, request));
                 if changed || matches!(state.status, SpeechStatus::NotInstalled { .. }) {
                     self.replace(state, SpeechStatus::Unloaded);
-                } else {
-                    state.set_priority();
                 }
             }
             Err(message) => {
@@ -293,7 +288,9 @@ impl SpeechService {
         let worker = self
             .shared
             .launcher
-            .speech_worker(false, move |event| service.receive(generation, event))
+            .speech_worker(false, state.go_first, move |event| {
+                service.receive(generation, event)
+            })
             .map_err(|error| format!("The speech worker could not start: {error}"))?;
         state.status = SpeechStatus::Loading {
             model: model.name.clone(),
@@ -317,6 +314,7 @@ impl SpeechService {
                 window_seconds,
                 load_ms,
                 notice,
+                waits_for_gpu,
                 ..
             } => {
                 state.status = SpeechStatus::Ready {
@@ -329,8 +327,12 @@ impl SpeechService {
                     window_seconds: *window_seconds,
                     load_ms: *load_ms,
                     notice: notice.clone(),
+                    waits_for_gpu: *waits_for_gpu,
                 };
-                state.set_priority();
+                // This worker only works while somebody waits for it.
+                if let Some(worker) = state.worker.as_ref().filter(|_| state.go_first) {
+                    bolo_platform::desktop().go_first(worker.process_id, true);
+                }
             }
             // Loading failed: nothing can work until the settings change.
             Event::Failed {
@@ -403,6 +405,44 @@ impl SpeechService {
         }
         self.replace(state, SpeechStatus::Unloaded);
         self.prepare()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        matches!(self.lock().status, SpeechStatus::Loading { .. })
+    }
+
+    /// The model is on the CPU only because the GPU was full.
+    pub fn waits_for_gpu(&self) -> bool {
+        matches!(
+            self.lock().status,
+            SpeechStatus::Ready {
+                waits_for_gpu: true,
+                ..
+            }
+        )
+    }
+
+    /// Load the model again if the GPU has room for it now. Must not be called
+    /// during a dictation.
+    pub fn move_to_gpu(&self, devices: &[Device]) -> bool {
+        if !self.waits_for_gpu() {
+            return false;
+        }
+        let mut state = self.lock();
+        let has_room = state
+            .wanted
+            .as_ref()
+            .is_some_and(|(_, request)| worker::choose_gpu(devices, request).is_some());
+        if !has_room {
+            return false;
+        }
+        state.generation += 1;
+        state.status = SpeechStatus::Unloaded;
+        let old = state.worker.take();
+        drop(state);
+        // It holds nothing on the GPU, so the new one need not wait for its end.
+        std::thread::spawn(move || drop(old));
+        self.prepare().is_ok()
     }
 
     /// Give the memory back.

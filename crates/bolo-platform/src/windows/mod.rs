@@ -181,8 +181,20 @@ impl Desktop for WindowsDesktop {
         jobs::adopt(process_id);
     }
 
-    fn go_first(&self, process_id: u32, card: &str, first: bool) {
-        graphics::go_first(process_id, card, first);
+    fn may_go_first(&self, card: &str) -> bool {
+        !graphics::draws_a_screen(card)
+    }
+
+    fn go_first(&self, process_id: u32, first: bool) {
+        graphics::go_first(process_id, first);
+    }
+
+    fn graphics_memory_in_use(&self, card: &str) -> Option<u64> {
+        graphics::memory_in_use(card)
+    }
+
+    fn graphics_memory_moved_off(&self, card: &str, process_id: u32) -> Option<u64> {
+        graphics::memory_moved_off(card, process_id)
     }
 
     fn close_network(&self, closed: bool) -> bool {

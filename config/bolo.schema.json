@@ -254,7 +254,7 @@
         },
         "timeout_ms": {
           "default": 12000,
-          "description": "After this long the raw transcript is used instead.",
+          "description": "After this long the raw transcript is used instead. Texts longer than a\nfew sentences get more time, up to three times as much.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

@@ -193,7 +193,8 @@ pub struct LlmConfig {
     pub ollama_model: String,
     pub llama_cpp_url: String,
     pub device: ComputeDevice,
-    /// After this long the raw transcript is used instead.
+    /// After this long the raw transcript is used instead. Texts longer than a
+    /// few sentences get more time, up to three times as much.
     pub timeout_ms: u32,
     /// Reject rewrites that add, drop or translate content.
     pub strict: bool,

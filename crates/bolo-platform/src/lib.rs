@@ -162,10 +162,28 @@ pub trait Desktop: Send + Sync {
     /// never reaches other computers.
     fn adopt(&self, process_id: u32);
 
-    /// Have a graphics card do a helper's work before that of other programs.
-    /// Only for short work that somebody waits for. A card that also draws a
-    /// screen keeps its order, or everything on it would stutter.
-    fn go_first(&self, _process_id: u32, _card: &str, _first: bool) {}
+    /// Whether Bolo's work may go before that of other programs on a graphics
+    /// card. Not where a screen is drawn: everything on it would stutter.
+    fn may_go_first(&self, _card: &str) -> bool {
+        false
+    }
+
+    /// Have the graphics card do a helper's work before that of other programs.
+    /// Only for short work that somebody waits for.
+    fn go_first(&self, _process_id: u32, _first: bool) {}
+
+    /// Bytes in use on a graphics card by all programs together. A program that
+    /// asks the graphics driver only learns what it could get by pushing others
+    /// out, and some cannot be pushed.
+    fn graphics_memory_in_use(&self, _card: &str) -> Option<u64> {
+        None
+    }
+
+    /// Bytes a helper wants on the graphics card but has in normal memory, where
+    /// they were moved because other programs fill the card.
+    fn graphics_memory_moved_off(&self, _card: &str, _process_id: u32) -> Option<u64> {
+        None
+    }
 
     /// Have the system itself stop this process and everything it starts from
     /// sending anything to other computers. Returns whether it does.
