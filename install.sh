@@ -71,11 +71,12 @@ install -m 755 "$source/target/release/bolo-cli" "$programs/bolo-cli"
 if [ "$(uname -s)" = Darwin ]; then
     # macOS gives permissions to app bundles, so Bolo has to be one.
     app="$HOME/Applications/Bolo.app"
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$source/Cargo.toml" | head -n 1)"
     rm -rf "$app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     install -m 755 "$source/target/release/bolo" "$app/Contents/MacOS/bolo"
     cp "$source/crates/bolo-app/icons/icon.png" "$app/Contents/Resources/"
-    cat >"$app/Contents/Info.plist" <<'PLIST'
+    cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -84,7 +85,7 @@ if [ "$(uname -s)" = Darwin ]; then
     <key>CFBundleIdentifier</key><string>io.github.therajpoots.bolo</string>
     <key>CFBundleName</key><string>Bolo</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Bolo writes down what you say. The sound never leaves this Mac.</string>

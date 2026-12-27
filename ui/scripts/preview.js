@@ -212,7 +212,7 @@ const MEETINGS = {
 };
 
 const snapshot = () => ({
-  version: "0.1.0",
+  version: "(preview)",
   config,
   hardware: {
     os: "Windows 11",
