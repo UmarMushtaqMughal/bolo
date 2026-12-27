@@ -45,6 +45,15 @@ export async function saveConfig(change) {
   }
 }
 
+/** Windows asks the user. After a yes this window closes and a new one opens. */
+export async function restartAsAdministrator() {
+  try {
+    await call("restart_as_administrator");
+  } catch (problem) {
+    toast(String(problem), "problem");
+  }
+}
+
 export async function refreshModels() {
   state.models = await call("models");
   changed("models");
@@ -108,6 +117,10 @@ export function listen() {
   on("problems", (problems) => {
     state.problems = problems;
     changed("problems");
+  });
+  on("out-of-reach", (program) => {
+    state.out_of_reach = program;
+    changed("out-of-reach");
   });
   on("install", (event) => {
     if (event.state === "progress") {

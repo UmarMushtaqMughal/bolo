@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::time::Duration;
 
 use bolo_core::catalog::{self, Component};
 use bolo_core::hardware::{self, Hardware};
@@ -37,6 +38,8 @@ pub struct AppState {
     /// Shown until the user has dealt with them.
     config_problem: Mutex<Option<String>>,
     shortcut_problem: Mutex<Option<String>>,
+    /// A program that ran as administrator, where Bolo cannot hear the key.
+    out_of_reach: Mutex<Option<String>>,
     /// Set to stop the download that is running.
     pub cancel_install: Arc<AtomicBool>,
     pub installing: AtomicBool,
@@ -110,6 +113,7 @@ impl AppState {
             hotkeys: Mutex::new(None),
             config_problem: Mutex::new(problem),
             shortcut_problem: Mutex::new(None),
+            out_of_reach: Mutex::new(None),
             cancel_install: Arc::default(),
             installing: AtomicBool::new(false),
             network_closed: AtomicBool::new(false),
@@ -286,11 +290,58 @@ impl AppState {
         let next = &config.modes[(current + 1) % config.modes.len()];
         let name = next.name.clone();
         if self.set_mode(&next.id).is_ok() {
-            let state = Arc::clone(self);
-            let _ = self
-                .app
-                .run_on_main_thread(move || windows::flash_mode(&state, &name));
+            self.note(name, Duration::from_millis(1_200));
         }
+    }
+
+    /// Show a few words below the orb.
+    fn note(self: &Arc<Self>, text: String, duration: Duration) {
+        let state = Arc::clone(self);
+        let _ = self
+            .app
+            .run_on_main_thread(move || windows::show_note(&state, &text, duration));
+    }
+
+    /// While a program that runs as administrator is in front, Windows hides
+    /// every key from Bolo. Say so once, or the key just seems to be broken.
+    pub fn watch_for_administrators(self: &Arc<Self>) {
+        if !cfg!(windows) || self.desktop.is_administrator() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let mut seen = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                let program = state
+                    .desktop
+                    .foreground_app()
+                    .filter(|app| app.elevated)
+                    .map(|app| app.executable.trim_end_matches(".exe").to_owned());
+                // Not for something that is gone again in a moment.
+                if program.is_some() && program == seen {
+                    state.explain_silence(program.unwrap_or_default());
+                    return;
+                }
+                seen = program;
+            }
+        });
+    }
+
+    fn explain_silence(self: &Arc<Self>, program: String) {
+        self.note(
+            format!("The key does nothing in {program}, because it runs as administrator. Open Bolo to change that."),
+            Duration::from_secs(7),
+        );
+        let _ = self.app.emit("out-of-reach", &program);
+        *lock(&self.out_of_reach) = Some(program);
+    }
+
+    pub fn out_of_reach(&self) -> Option<String> {
+        lock(&self.out_of_reach).clone()
     }
 
     pub fn set_hotkeys(&self, hotkeys: Hotkeys) {

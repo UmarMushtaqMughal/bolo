@@ -12,6 +12,7 @@ use bolo_core::Paths;
 use bolo_engine::client::Worker;
 use bolo_engine::protocol::{DeviceChoice, Event, FailureKind, LoadRequest, Request};
 use bolo_engine::RunOptions;
+use bolo_platform::Desktop as _;
 use serde::Serialize;
 
 use crate::launcher::Launcher;
@@ -175,7 +176,18 @@ struct State {
     generation: u64,
     status: SpeechStatus,
     wanted: Option<(SpeechModel, LoadRequest)>,
+    /// Before other programs on the graphics card.
+    go_first: bool,
     last_used: Option<Instant>,
+}
+
+impl State {
+    /// This worker only works while somebody waits, so it may always go first.
+    fn set_priority(&self) {
+        if let (Some(worker), SpeechStatus::Ready { device, .. }) = (&self.worker, &self.status) {
+            bolo_platform::desktop().go_first(worker.process_id, device, self.go_first);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -219,6 +231,7 @@ impl SpeechService {
             Ok((model, request))
         });
         let mut state = self.lock();
+        state.go_first = config.go_first;
         match wanted {
             Ok((model, request)) => {
                 let changed = state.wanted.as_ref().is_none_or(|(_, current)| {
@@ -231,6 +244,8 @@ impl SpeechService {
                 state.wanted = Some((model, request));
                 if changed || matches!(state.status, SpeechStatus::NotInstalled { .. }) {
                     self.replace(state, SpeechStatus::Unloaded);
+                } else {
+                    state.set_priority();
                 }
             }
             Err(message) => {
@@ -315,6 +330,7 @@ impl SpeechService {
                     load_ms: *load_ms,
                     notice: notice.clone(),
                 };
+                state.set_priority();
             }
             // Loading failed: nothing can work until the settings change.
             Event::Failed {

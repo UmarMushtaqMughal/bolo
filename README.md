@@ -33,8 +33,8 @@ non-commercial use):
 From a copy of this repository: `.\install.ps1 -FromSource`. Remove it with `.\install.ps1 -Uninstall`.
 [macOS and Linux](#macos-and-linux) can be built from source, but are not tested on real desktops yet.
 
-You need a 64-bit Intel or AMD processor and 8 GB of memory. A graphics card with 4 GB makes it about
-ten times faster; without one, expect several seconds per sentence.
+You need a 64-bit Intel or AMD processor and 8 GB of memory. A graphics card with 4 GB makes it
+several times faster; without one, expect several seconds per sentence.
 
 ## Use it
 
@@ -81,8 +81,9 @@ summary and action items. Export as text, Markdown, subtitles or JSON. Everythin
    microphone** and, at the bottom, **Let desktop apps access your microphone**.
 2. If Bolo hears only silence, press the microphone mute key on your keyboard and check *Settings →
    System → Sound → Input*.
-3. Typing into other apps needs no permission. The exception is programs that run as administrator:
-   Windows blocks input into them, so the text stays on the clipboard and you press *Ctrl+V*.
+3. Other apps need no permission. The exception is programs that run as administrator, such as Task
+   Manager: while one of them is in front, Windows hides the key from Bolo. Bolo tells you when that
+   happens. To dictate there, press *Settings → Permissions → Restart as administrator*.
 
 **macOS**: *System Settings → Privacy & Security* → allow Bolo under **Microphone** and
 **Accessibility** (for pasting), and under **Screen & System Audio Recording** for the other side of

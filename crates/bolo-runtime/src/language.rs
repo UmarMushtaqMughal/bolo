@@ -219,7 +219,10 @@ impl LanguageService {
         }
         let generation = state.generation;
         let service = self.clone();
-        if own_server && !ready {
+        // The first look at somebody else's server is worth waiting for. After
+        // that, the last known state will do while it is looked at again.
+        let is_unknown = state.status == LanguageStatus::Stopped;
+        if is_unknown || (own_server && !ready) {
             self.set_status(state, LanguageStatus::Starting);
         } else {
             drop(state);
@@ -264,6 +267,15 @@ impl LanguageService {
                 .clone()
                 .unwrap_or_else(|| LlmError::Server(message.clone()))),
             LanguageStatus::Stopped | LanguageStatus::Starting => Err(LlmError::Loading),
+        }
+    }
+
+    /// While somebody waits for the answer, the model may go before other
+    /// programs on the graphics card. Long notes must not.
+    pub fn go_first(&self, first: bool) {
+        let state = self.lock();
+        if let (Some(server), LanguageStatus::Ready { device, .. }) = (&state.server, &state.status) {
+            self.shared.desktop.go_first(server.process.id(), device, first);
         }
     }
 
@@ -583,6 +595,8 @@ fn explain_exit(log: &std::path::Path, code: Option<i32>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+
     use super::*;
 
     fn device(name: &str, integrated: bool, free_mb: u64) -> Device {
@@ -615,6 +629,62 @@ mod tests {
             choose_gpu(&full, model, ComputeDevice::Gpu).is_some(),
             "unless it is demanded"
         );
+    }
+
+    /// Answers every request like a llama.cpp server with one model.
+    fn serve() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let body = r#"{"data":[{"id":"my-model"}]}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn the_first_request_waits_until_the_users_own_server_was_checked() {
+        let folder = std::env::temp_dir();
+        let service = LanguageService::new(
+            Launcher::this_program().unwrap(),
+            Paths::at(&folder),
+            Arc::new(bolo_platform::desktop()),
+            Hardware::detect(&folder, &[]),
+            |_| {},
+        );
+        let mut config = LlmConfig {
+            provider: LlmProvider::LlamaCpp,
+            llama_cpp_url: serve(),
+            ..LlmConfig::default()
+        };
+        service.configure(&config, &NetworkConfig::default());
+        service.prepare(Vec::new());
+        assert!(service.client(Duration::from_secs(20)).is_ok());
+        assert!(matches!(service.status(), LanguageStatus::Ready { model, .. } if model == "my-model"));
+
+        // Nobody listens on this port any more.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        config.llama_cpp_url = format!("http://127.0.0.1:{port}");
+        service.configure(&config, &NetworkConfig::default());
+        service.prepare(Vec::new());
+        assert!(matches!(
+            service.client(Duration::from_secs(20)),
+            Err(LlmError::Unreachable(_))
+        ));
     }
 
     #[test]

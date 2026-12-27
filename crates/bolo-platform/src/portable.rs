@@ -19,6 +19,17 @@ fn other(error: impl std::fmt::Display) -> PlatformError {
     PlatformError::Other(error.to_string())
 }
 
+/// Only Windows restarts Bolo with other rights.
+pub fn wait_for_predecessor() {}
+
+pub fn has_privileged_twin(_window_class: &str) -> bool {
+    false
+}
+
+pub fn show_message(text: &str) {
+    eprintln!("{text}");
+}
+
 /// Must be created and used on the main thread on macOS.
 pub struct Hotkeys {
     manager: GlobalHotKeyManager,
@@ -183,7 +194,7 @@ impl Desktop for PortableDesktop {
                     name: "Microphone",
                     state: PermissionState::Unknown,
                     explanation: "System Settings → Privacy & Security → Microphone: allow Bolo.".into(),
-                    has_settings: true,
+                    action: Some("Open settings"),
                 },
                 Permission {
                     id: "accessibility",
@@ -192,7 +203,7 @@ impl Desktop for PortableDesktop {
                     explanation: "System Settings → Privacy & Security → Accessibility: allow Bolo, so \
                                   it can paste into other apps."
                         .into(),
-                    has_settings: true,
+                    action: Some("Open settings"),
                 },
                 Permission {
                     id: "screen",
@@ -201,7 +212,7 @@ impl Desktop for PortableDesktop {
                     explanation: "Only for meetings: allow Bolo to record system audio (macOS 14.6 or \
                                   later)."
                         .into(),
-                    has_settings: true,
+                    action: Some("Open settings"),
                 },
             ]
         } else {
@@ -212,7 +223,7 @@ impl Desktop for PortableDesktop {
                 explanation: "Shortcuts and pasting need an X11 session. Wayland does not let apps \
                               listen for shortcuts or type into other windows."
                     .into(),
-                has_settings: false,
+                action: None,
             }]
         }
     }

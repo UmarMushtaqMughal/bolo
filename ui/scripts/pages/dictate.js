@@ -2,7 +2,7 @@ import { call } from "../bridge.js";
 import { fill, h, icon, length, toast } from "../dom.js";
 import { createMark } from "../mark.js";
 import { shortcutButton } from "../shortcut.js";
-import { saveConfig, state, watch } from "../store.js";
+import { restartAsAdministrator, saveConfig, state, watch } from "../store.js";
 import { firstRun } from "./setup.js";
 
 const MARKS = { recording: "listening", transcribing: "working", rewriting: "working", failed: "problem" };
@@ -23,11 +23,13 @@ export function render(container, { open }) {
     mark.element,
   );
   const modes = h("div", { class: "chips", role: "radiogroup", "aria-label": "Mode" });
+  const reach = h("p", { class: "reach" });
   const result = h("section", { class: "sheet result" });
   const summary = h("p", { class: "summary" });
 
   container.append(
     h("section", { class: "hero" }, h("div", { class: "hero-text" }, headline, detail, modes), button),
+    reach,
     result,
     summary,
   );
@@ -84,6 +86,17 @@ export function render(container, { open }) {
           mode.name,
         ),
       ),
+    );
+  }
+
+  /** Windows hides the key from Bolo while some programs are in front. */
+  function drawReach() {
+    const program = state.out_of_reach;
+    fill(
+      reach,
+      program && `The key does nothing while ${program} is in front, because ${program} runs as administrator. `,
+      program &&
+        h("button", { type: "button", class: "link", onClick: restartAsAdministrator }, "Restart Bolo as administrator"),
     );
   }
 
@@ -169,6 +182,7 @@ export function render(container, { open }) {
 
   drawStage();
   drawModes();
+  drawReach();
   drawResult();
   drawSummary();
   findLast();
@@ -177,6 +191,7 @@ export function render(container, { open }) {
     watch("dictation", drawStage),
     watch("preview", () => BUSY.includes(state.dictation.stage) && drawStage()),
     watch("level", (level) => mark.setLevel(level)),
+    watch("out-of-reach", drawReach),
     watch("config", () => {
       drawModes();
       drawStage();

@@ -1,6 +1,7 @@
 // Sample data for working on the interface in an ordinary browser. Serve this
 // folder and open index.html. ?page=history opens a page, ?scene=setup shows the
-// first start, ?scene=recording a dictation, ?theme=light or dark the colours.
+// first start, ?scene=recording a dictation, ?scene=administrator a program where
+// the key does nothing, ?theme=light or dark the colours.
 // The program itself never loads this file.
 
 const options = new URLSearchParams(location.search);
@@ -29,6 +30,7 @@ const config = {
     model: "",
     language: "",
     device: "auto",
+    go_first: true,
     threads: 0,
     window_seconds: 15,
     transcribe_during_pauses: true,
@@ -232,10 +234,11 @@ const snapshot = () => ({
   meeting: MEETINGS[scene] ?? { recording: null, work: { state: "idle" } },
   models,
   permissions: [
-    { id: "microphone", name: "Microphone", state: "granted", explanation: "Windows lets apps use the microphone.", has_settings: true },
-    { id: "insertion", name: "Inserting text", state: "granted", explanation: "Works in every app that does not run as administrator.", has_settings: false },
+    { id: "microphone", name: "Microphone access", state: "granted", explanation: "Desktop apps may use the microphone.", action: "Open settings" },
+    { id: "insert", name: "Working in other apps", state: "granted", explanation: "Windows needs no permission for this.", action: "Restart as administrator" },
   ],
   problems: [],
+  out_of_reach: scene === "administrator" ? "Taskmgr" : null,
   data_folder: "D:\\Bolo\\data",
   recommendation: { speech_model: "roman-urdu-turbo", language_model: "qwen3.5-2b", reason: "" },
 });

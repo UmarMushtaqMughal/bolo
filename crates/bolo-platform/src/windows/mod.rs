@@ -1,29 +1,27 @@
 //! Windows 10 and 11.
 
 mod clipboard;
+mod graphics;
 mod hotkeys;
 mod input;
 mod jobs;
 mod microphone;
 mod network;
 pub mod overlay;
+mod rights;
 mod selection;
 mod wallpaper;
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::thread::JoinHandle;
 
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
-use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ,
     RRF_RT_REG_SZ,
-};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -37,6 +35,7 @@ use crate::{
 };
 
 pub use hotkeys::Hotkeys;
+pub use rights::{has_privileged_twin, show_message, wait_for_predecessor};
 
 #[derive(Debug, Default)]
 pub struct WindowsDesktop;
@@ -56,10 +55,10 @@ impl Desktop for WindowsDesktop {
             let mut bounds = RECT::default();
             let _ = GetWindowRect(window, &mut bounds);
             let title = String::from_utf16_lossy(&title[..length]);
-            let (executable, elevated) = describe_process(process_id);
+            let (executable, elevated) = rights::describe_process(process_id);
             Some(AppInfo {
                 executable,
-                elevated: elevated && !is_elevated(GetCurrentProcess()).unwrap_or(false),
+                elevated: elevated && !rights::is_administrator(),
                 is_bolo: process_id == std::process::id() && title == "Bolo",
                 title,
                 bounds: (
@@ -103,6 +102,14 @@ impl Desktop for WindowsDesktop {
         clipboard::set_text(text, false)
     }
 
+    fn is_administrator(&self) -> bool {
+        rights::is_administrator()
+    }
+
+    fn start_as_administrator(&self) -> Result<()> {
+        rights::start_as_administrator()
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         let microphone = microphone_access();
         let level = microphone::default_level();
@@ -119,7 +126,7 @@ impl Desktop for WindowsDesktop {
                 } else {
                     "Desktop apps may use the microphone.".into()
                 },
-                has_settings: true,
+                action: Some("Open settings"),
             },
             Permission {
                 id: "microphone-level",
@@ -141,16 +148,23 @@ impl Desktop for WindowsDesktop {
                     ),
                     Some(level) => format!("Not muted, input volume {:.0}%.", level.volume * 100.0),
                 },
-                has_settings: true,
+                action: Some("Open settings"),
             },
             Permission {
                 id: "insert",
-                name: "Typing into other apps",
+                name: "Working in other apps",
                 state: PermissionState::Granted,
-                explanation: "Windows needs no permission for this. Apps running as administrator \
-                              are the exception: for those the text stays on the clipboard."
-                    .into(),
-                has_settings: false,
+                explanation: if rights::is_administrator() {
+                    "Bolo runs as administrator, so it works everywhere. Files cannot be dropped on \
+                     its window then; choose them instead."
+                        .into()
+                } else {
+                    "Windows needs no permission for this. The exception is a program that runs as \
+                     administrator: while it is in front, Windows hides the key from Bolo and refuses \
+                     its text."
+                        .into()
+                },
+                action: (!rights::is_administrator()).then_some("Restart as administrator"),
             },
         ]
     }
@@ -165,6 +179,10 @@ impl Desktop for WindowsDesktop {
 
     fn adopt(&self, process_id: u32) {
         jobs::adopt(process_id);
+    }
+
+    fn go_first(&self, process_id: u32, card: &str, first: bool) {
+        graphics::go_first(process_id, card, first);
     }
 
     fn close_network(&self, closed: bool) -> bool {
@@ -232,53 +250,14 @@ fn open(target: &str) {
 
 /// Have the desktop open something. Starting `explorer.exe` instead would make it
 /// one of Bolo's helpers: without network, and closed together with Bolo.
-fn ask_the_shell(work: impl FnOnce() + Send + 'static) {
+fn ask_the_shell<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
     std::thread::spawn(move || {
         // SAFETY: COM is initialised for this thread, which ends right after.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        work();
-    });
-}
-
-/// Executable name, and whether the process runs with higher rights.
-unsafe fn describe_process(process_id: u32) -> (String, bool) {
-    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) else {
-        return (String::new(), false);
-    };
-    let mut buffer = [0u16; 1024];
-    let mut length = buffer.len() as u32;
-    let path = QueryFullProcessImageNameW(
-        process,
-        PROCESS_NAME_WIN32,
-        PWSTR(buffer.as_mut_ptr()),
-        &mut length,
-    )
-    .map(|()| String::from_utf16_lossy(&buffer[..length as usize]))
-    .unwrap_or_default();
-    // Being refused the token is itself the sign of a more privileged process.
-    let elevated = is_elevated(process).unwrap_or(true);
-    let _ = CloseHandle(process);
-    let name = path.rsplit('\\').next().unwrap_or_default().to_owned();
-    (name, elevated)
-}
-
-unsafe fn is_elevated(process: HANDLE) -> Option<bool> {
-    let mut token = HANDLE::default();
-    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
-    let mut elevation = TOKEN_ELEVATION::default();
-    let mut size = 0u32;
-    let result = GetTokenInformation(
-        token,
-        TokenElevation,
-        Some((&raw mut elevation).cast::<c_void>()),
-        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-        &mut size,
-    );
-    let _ = CloseHandle(token);
-    result.ok()?;
-    Some(elevation.TokenIsElevated != 0)
+        work()
+    })
 }
 
 fn registry_text(root: HKEY, key: &str, value: &str) -> Option<String> {

@@ -1,7 +1,7 @@
 import { call } from "../bridge.js";
 import { confirmAction, fill, h, row, segmented, toast, toggle } from "../dom.js";
 import { shortcutButton } from "../shortcut.js";
-import { saveConfig, state, watch } from "../store.js";
+import { restartAsAdministrator, saveConfig, state, watch } from "../store.js";
 
 export function render(container) {
   let timer;
@@ -105,6 +105,12 @@ export function render(container) {
           state.speech.notice ?? (state.speech.device ? `Now on ${state.speech.device}.` : null),
           select("Run speech on", DEVICES, config.speech.device, (value) => set("speech.device")(value).then(draw)),
         ),
+        config.speech.device !== "cpu" &&
+          row(
+            "Go first on the graphics card",
+            "Dictation does not wait for other programs that keep the card busy. A card that also draws your screen is left alone.",
+            toggle("Go first on the graphics card", config.speech.go_first, quietly("speech.go_first")),
+          ),
         row(
           "Free memory when idle",
           "The next dictation then takes a few seconds longer.",
@@ -373,8 +379,17 @@ export function render(container) {
         row(
           h("span", { class: `lamp ${{ granted: "good", denied: "bad", unknown: "idle" }[permission.state]}` }, permission.name),
           permission.explanation,
-          permission.has_settings &&
-            h("button", { type: "button", class: "button", onClick: () => call("open_permission", { id: permission.id }) }, "Open settings"),
+          permission.action &&
+            h(
+              "button",
+              {
+                type: "button",
+                class: "button",
+                onClick: () =>
+                  permission.id === "insert" ? restartAsAdministrator() : call("open_permission", { id: permission.id }),
+              },
+              permission.action,
+            ),
         ),
       ),
     );

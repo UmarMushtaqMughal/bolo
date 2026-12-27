@@ -73,6 +73,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         microphones,
         permissions,
         open_permission,
+        restart_as_administrator,
         ollama_models,
         network_report,
         backdrop,
@@ -92,6 +93,7 @@ struct Snapshot {
     models: Vec<ModelView>,
     permissions: Vec<Permission>,
     problems: Vec<String>,
+    out_of_reach: Option<String>,
     data_folder: String,
     recommendation: Recommendation,
 }
@@ -131,6 +133,7 @@ fn snapshot(state: App) -> Snapshot {
         models: model_views(&state),
         permissions: state.desktop.permissions(),
         problems: state.problems(),
+        out_of_reach: state.out_of_reach(),
         data_folder: state.paths.root().display().to_string(),
     }
 }
@@ -459,6 +462,14 @@ fn permissions(state: App) -> Vec<Permission> {
 #[tauri::command(async)]
 fn open_permission(state: App, id: String) {
     state.desktop.open_permission_settings(&id);
+}
+
+/// The new Bolo waits until this one is gone.
+#[tauri::command(async)]
+fn restart_as_administrator(app: AppHandle, state: App) -> Answer<()> {
+    state.desktop.start_as_administrator().map_err(sentence)?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command(async)]

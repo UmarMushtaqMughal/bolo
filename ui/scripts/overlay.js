@@ -85,10 +85,10 @@ on("dictation", (update) => {
       break;
   }
 });
-on("mode", (name) => {
+on("note", (text) => {
   appear();
   orb.setState("idle");
-  say(name);
+  say(text, { message: true });
 });
 on("leave", leave);
 on("config", applySettings);

@@ -4,8 +4,8 @@
 //! |---|---|---|---|
 //! | Shortcuts | `RegisterHotKey`, key hook for a lone modifier | Carbon hot keys | X11 grabs |
 //! | Insert text | clipboard + `SendInput` | clipboard + CGEvent | clipboard + XTest |
-//! | Selected text | UI Automation, then Ctrl+C | Cmd+C | Ctrl+C |
-//! | Permissions | privacy registry, elevation | shown as instructions | shown as instructions |
+//! | Selected text | UI Automation, then Ctrl+Insert | Cmd+C | Ctrl+C |
+//! | Permissions | privacy registry, administrator rights | instructions | instructions |
 //!
 //! Windows is the complete, tested adapter. The other one is portable and is
 //! compiled in CI, but has not been exercised on real desktops yet.
@@ -24,10 +24,14 @@ use bolo_core::config::{InsertMethod, PasteKeys};
 use serde::Serialize;
 
 #[cfg(not(windows))]
-pub use portable::{Hotkeys, PortableDesktop as NativeDesktop};
+pub use portable::{
+    has_privileged_twin, show_message, wait_for_predecessor, Hotkeys, PortableDesktop as NativeDesktop,
+};
 pub use shortcut::{Modifiers, Shortcut};
 #[cfg(windows)]
-pub use windows::{Hotkeys, WindowsDesktop as NativeDesktop};
+pub use windows::{
+    has_privileged_twin, show_message, wait_for_predecessor, Hotkeys, WindowsDesktop as NativeDesktop,
+};
 
 #[cfg(windows)]
 pub use windows::overlay;
@@ -70,6 +74,7 @@ pub struct AppInfo {
     /// Executable file name, such as `slack.exe`.
     pub executable: String,
     pub title: String,
+    /// It runs as administrator and Bolo does not, so Windows keeps them apart.
     pub elevated: bool,
     /// Bolo's main window.
     pub is_bolo: bool,
@@ -121,8 +126,8 @@ pub struct Permission {
     pub name: &'static str,
     pub state: PermissionState,
     pub explanation: String,
-    /// The system page can be opened with [`Desktop::open_permission_settings`].
-    pub has_settings: bool,
+    /// What a button next to it says, if there is something to do.
+    pub action: Option<&'static str>,
 }
 
 pub trait Desktop: Send + Sync {
@@ -139,6 +144,16 @@ pub trait Desktop: Send + Sync {
     /// Leave `text` on the clipboard.
     fn copy(&self, text: &str) -> Result<()>;
 
+    fn is_administrator(&self) -> bool {
+        false
+    }
+
+    /// Start Bolo again as administrator, after the user agreed. This process
+    /// must then quit; the new one waits for that.
+    fn start_as_administrator(&self) -> Result<()> {
+        Err(PlatformError::Other("Only Windows needs this.".into()))
+    }
+
     fn permissions(&self) -> Vec<Permission>;
 
     fn open_permission_settings(&self, id: &str);
@@ -146,6 +161,11 @@ pub trait Desktop: Send + Sync {
     /// Make sure a helper process ends when Bolo does, even after a crash, and
     /// never reaches other computers.
     fn adopt(&self, process_id: u32);
+
+    /// Have a graphics card do a helper's work before that of other programs.
+    /// Only for short work that somebody waits for. A card that also draws a
+    /// screen keeps its order, or everything on it would stutter.
+    fn go_first(&self, _process_id: u32, _card: &str, _first: bool) {}
 
     /// Have the system itself stop this process and everything it starts from
     /// sending anything to other computers. Returns whether it does.

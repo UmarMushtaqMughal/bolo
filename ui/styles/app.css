@@ -746,6 +746,11 @@ kbd {
     var(--lift);
 }
 
+.reach:not(:empty) {
+  margin: 26px 4px -8px;
+  color: var(--marigold-text);
+}
+
 .result {
   margin-top: 26px;
 }

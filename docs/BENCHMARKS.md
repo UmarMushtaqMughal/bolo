@@ -21,6 +21,19 @@ transcribed during the pause. In *Raw* mode the language model is skipped.
 Other times: window visible 0.7 to 0.9 s after the program starts; orb visible about 0.25 s after the
 key goes down (0.16 s of that decides whether the key is held); microphone open in 50 to 90 ms.
 
+## While another program keeps the graphics card busy
+
+Two other programs computed on the T1200 at 100 %. *Going first* is the default on a card that draws
+no screen.
+
+| Step | Shared out by Windows | Going first |
+|---|---|---|
+| Speech recognition | 2.0 to 5.6 s | **0.8 s** |
+| Language model, one sentence | 1.0 to 1.3 s | **0.4 to 0.7 s** |
+| Whole dictation in the app | 1.7 to 5.5 s | **1.0 to 1.2 s** |
+
+The same speech took 12 to 14 s on the busy processor.
+
 ## Length of the Whisper window
 
 Whisper always computes a full window, however short the sentence. Roman Urdu Turbo (Q5_K_M) on the

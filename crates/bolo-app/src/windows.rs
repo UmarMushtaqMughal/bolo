@@ -220,12 +220,12 @@ pub fn update_overlay(state: &AppState, stage: Stage, has_message: bool) {
     }
 }
 
-/// Tell the user which mode the shortcut switched to.
-pub fn flash_mode(state: &AppState, name: &str) {
+/// Show the orb with a few words, without a dictation.
+pub fn show_note(state: &AppState, text: &str, duration: Duration) {
     OVERLAY_TURN.fetch_add(1, Ordering::SeqCst);
-    let _ = state.app.emit_to(OVERLAY, "mode", name);
+    let _ = state.app.emit_to(OVERLAY, "note", text);
     show_overlay(state);
-    hide_overlay_after(state, Duration::from_millis(1_200));
+    hide_overlay_after(state, duration);
 }
 
 fn show_overlay(state: &AppState) {

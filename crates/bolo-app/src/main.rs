@@ -20,6 +20,15 @@ fn main() {
     if launcher::run_as_helper() {
         return;
     }
+    bolo_platform::wait_for_predecessor();
+    let context = tauri::generate_context!();
+    // The name comes from the single-instance plugin.
+    if bolo_platform::has_privileged_twin(&format!("{}-sic", context.config().identifier)) {
+        bolo_platform::show_message(
+            "Bolo is already running as administrator. Its icon is in the notification area.",
+        );
+        return;
+    }
     let hidden = std::env::args().any(|argument| argument == "--hidden");
     let app = tauri::Builder::default()
         // Must be the first plugin: a second start only shows the window.
@@ -35,14 +44,15 @@ fn main() {
             windows::create(app.handle(), &state, start_hidden)?;
             tray::create(app.handle(), &state)?;
             start_hotkeys(&state);
+            state.watch_for_administrators();
             state.load_in_background();
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context);
     let app = match app {
         Ok(app) => app,
         Err(error) => {
-            eprintln!("Bolo could not start: {error}");
+            bolo_platform::show_message(&format!("Bolo could not start: {error}"));
             std::process::exit(1);
         }
     };

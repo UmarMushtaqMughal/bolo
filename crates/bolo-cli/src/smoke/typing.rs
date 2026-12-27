@@ -45,7 +45,7 @@ pub fn insert() -> Result<Verdict> {
                 method,
                 keys: PasteKeys::CtrlV,
                 restore_clipboard: true,
-                restore_delay: Duration::from_millis(250),
+                restore_delay: Duration::from_millis(900),
             },
         )?;
         let arrived = window.wait_for(text, Duration::from_secs(2));
@@ -56,7 +56,7 @@ pub fn insert() -> Result<Verdict> {
         );
         details.push(format!("{name} {} ms", started.elapsed().as_millis()));
     }
-    std::thread::sleep(Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(1_300));
     ensure!(
         bolo_platform::desktop().clipboard_text() == clipboard,
         "the clipboard was not restored"
@@ -167,7 +167,7 @@ pub fn dictation(bench: &Bench) -> Result<Verdict> {
         window.text(),
         entry.final_text
     );
-    std::thread::sleep(Duration::from_millis(700));
+    std::thread::sleep(Duration::from_millis(1_300));
     dictation.shutdown();
     language.stop();
     check_words(bench, &entry.raw_text)?;

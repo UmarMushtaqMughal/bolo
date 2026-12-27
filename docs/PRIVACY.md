@@ -48,7 +48,7 @@ All of it is in one folder (*Settings → Open the data folder*, usually `%LOCAL
 | `models`, `engines` | Downloads |
 | `logs` | Messages of the language engine about loading and speed, not your text |
 
-While text is pasted it is on the clipboard for a third of a second. It is marked so that Windows
+While text is pasted it is on the clipboard for about a second. It is marked so that Windows
 does not put it in the clipboard history or sync it to other devices.
 
 ## The keyboard

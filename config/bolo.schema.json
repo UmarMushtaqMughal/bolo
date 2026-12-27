@@ -419,8 +419,8 @@
           "type": "boolean"
         },
         "restore_delay_ms": {
-          "default": 350,
-          "description": "How long the target app gets to read the clipboard before it is restored.",
+          "default": 900,
+          "description": "How long the target app gets to read the clipboard before it is restored.\nA busy computer can need most of this. If you copy something else in the\nmeantime, that stays.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -482,6 +482,11 @@
         "device": {
           "$ref": "#/$defs/ComputeDevice",
           "default": "auto"
+        },
+        "go_first": {
+          "default": true,
+          "description": "Dictation goes before other programs on a graphics card, which makes it\nseveral times faster while they keep the card busy. A card that also\ndraws a screen is left alone.",
+          "type": "boolean"
         },
         "hint_vocabulary": {
           "default": false,
@@ -809,7 +814,7 @@
         ],
         "method": "paste",
         "restore_clipboard": true,
-        "restore_delay_ms": 350,
+        "restore_delay_ms": 900,
         "trailing_space": true
       }
     },
@@ -817,6 +822,7 @@
       "$ref": "#/$defs/SpeechConfig",
       "default": {
         "device": "auto",
+        "go_first": true,
         "hint_vocabulary": false,
         "language": "ur",
         "model": "",

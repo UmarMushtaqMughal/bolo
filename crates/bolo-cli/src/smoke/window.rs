@@ -166,6 +166,10 @@ impl Desktop for OnlyTestWindow {
         self.0.adopt(process_id);
     }
 
+    fn go_first(&self, process_id: u32, card: &str, first: bool) {
+        self.0.go_first(process_id, card, first);
+    }
+
     fn set_start_with_system(&self, _enabled: bool) -> bolo_platform::Result<()> {
         Ok(())
     }

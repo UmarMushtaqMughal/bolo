@@ -933,6 +933,10 @@ impl Finisher {
             let patience = Duration::from_millis(u64::from(config.llm.timeout_ms));
             self.language.client(patience)
         };
+        let go_first = config.speech.go_first && client.is_ok();
+        if go_first {
+            self.language.go_first(true);
+        }
         let outcome = rewrite::finish(
             &job.heard,
             context.as_deref(),
@@ -941,6 +945,9 @@ impl Finisher {
             &config.llm,
             client.as_ref().map_err(Clone::clone),
         );
+        if go_first {
+            self.language.go_first(false);
+        }
 
         let mut text = outcome.text.clone();
         if config.output.trailing_space && !text.ends_with(char::is_whitespace) {

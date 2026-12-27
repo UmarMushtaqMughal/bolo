@@ -79,6 +79,7 @@ any static web server to work on it with sample data; see the first lines of
 | System sound in meetings | WASAPI loopback | Core Audio tap (14.6+) | PulseAudio/PipeWire monitor |
 | Speech and language engine | CPU, Vulkan | Metal | CPU, Vulkan |
 | Network lock by the system | job object | no | no |
+| Goes first on a busy graphics card | yes | no | no |
 | Tested on a real desktop | yes | **no**, compiled only | **no**, compiled only |
 
 ## Choices worth explaining
@@ -93,5 +94,13 @@ any static web server to work on it with sample data; see the first lines of
 - **Cuts at pauses.** Whisper tends to stop at a long pause and leave out what follows. Pieces end at
   long pauses, and a file's transcript is checked against the voice detector: if the model stopped
   early, the rest is transcribed again.
+- **First in line on the graphics card.** While another program keeps the card busy, Windows shares
+  it out, and a dictation took up to seven times longer. So Bolo asks Windows to do the live speech
+  worker's work first, and the language model's while somebody waits for a sentence. Files, meetings
+  and notes wait their turn. A card that also draws a screen is left alone, because everything on
+  that screen would stutter. *Settings → Speech → Go first on the graphics card* turns it off.
+- **Programs that run as administrator.** Windows hides every key from Bolo while one of them is in
+  front, so holding the key would silently do nothing. Bolo notices such a program, says so once, and
+  offers to restart itself as administrator.
 - **The glass.** Windows replaces its own blur with a flat colour whenever it likes. Bolo paints the
   glass from a tiny copy of the wallpaper instead, toned so that text always stays readable.

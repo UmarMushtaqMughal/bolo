@@ -136,6 +136,10 @@ pub struct SpeechConfig {
     /// `auto` lets a multilingual model detect the language.
     pub language: String,
     pub device: ComputeDevice,
+    /// Dictation goes before other programs on a graphics card, which makes it
+    /// several times faster while they keep the card busy. A card that also
+    /// draws a screen is left alone.
+    pub go_first: bool,
     /// 0 picks a value for this CPU.
     pub threads: u32,
     /// Encoder window for live dictation, 10 to 30 seconds. Shorter is faster;
@@ -155,6 +159,7 @@ impl Default for SpeechConfig {
             model: String::new(),
             language: "ur".into(),
             device: ComputeDevice::Auto,
+            go_first: true,
             threads: 0,
             window_seconds: 15,
             transcribe_during_pauses: true,
@@ -257,6 +262,8 @@ pub struct OutputConfig {
     pub method: InsertMethod,
     pub restore_clipboard: bool,
     /// How long the target app gets to read the clipboard before it is restored.
+    /// A busy computer can need most of this. If you copy something else in the
+    /// meantime, that stays.
     pub restore_delay_ms: u32,
     /// Add a space after the text so consecutive dictations do not run together.
     pub trailing_space: bool,
@@ -268,7 +275,7 @@ impl Default for OutputConfig {
         Self {
             method: InsertMethod::Paste,
             restore_clipboard: true,
-            restore_delay_ms: 350,
+            restore_delay_ms: 900,
             trailing_space: true,
             apps: vec![AppRule {
                 app: "mintty.exe".into(),
