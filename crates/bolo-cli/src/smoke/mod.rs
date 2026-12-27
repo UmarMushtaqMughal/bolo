@@ -305,15 +305,22 @@ fn meeting(bench: &Bench) -> Result<Verdict> {
     if let Some(notice) = notice {
         return Ok(Verdict::Skipped(notice));
     }
-    let (mine, theirs) = (
-        mine.context("no microphone track")?,
-        theirs.context("no system track")?,
-    );
+    let mine = mine.context("no microphone track")?;
+    ensure!((1_900..2_700).contains(&mine), "2 s became {mine} ms");
+    if !bench.config.meetings.capture_system_audio {
+        ensure!(
+            theirs.is_none(),
+            "system sound was recorded although it is switched off"
+        );
+        return Ok(Verdict::Passed(format!(
+            "microphone {mine} ms, system sound is switched off in the settings"
+        )));
+    }
+    let theirs = theirs.context("no system track")?;
     ensure!(
         (mine - theirs).abs() < 60,
         "tracks differ: {mine} ms and {theirs} ms"
     );
-    ensure!((1_900..2_700).contains(&mine), "2 s became {mine} ms");
     Ok(Verdict::Passed(format!(
         "microphone {mine} ms, system audio {theirs} ms, no bot"
     )))
