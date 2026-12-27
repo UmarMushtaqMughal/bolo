@@ -4,25 +4,24 @@
 //! memory or are deleted, and the history of the test is thrown away.
 
 #[cfg(windows)]
+mod typing;
+#[cfg(windows)]
 mod window;
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use bolo_audio::capture::{Capture, Source};
 use bolo_audio::{decode, rms, samples_to_ms};
-use bolo_core::config::{Config, HotkeyBehavior, LlmConfig, LlmProvider, NetworkConfig};
+use bolo_core::config::{Config, LlmConfig, LlmProvider, NetworkConfig};
 use bolo_core::hardware::Hardware;
-use bolo_core::history::History;
 use bolo_core::modes;
 use bolo_core::{prompt, rewrite, Paths};
 use bolo_engine::protocol::Event;
-use bolo_platform::{Action, Connection, Desktop, HotkeyEvent};
-use bolo_runtime::dictation::{Dictation, Services, Stage, Update};
+use bolo_platform::{Connection, Desktop};
 use bolo_runtime::language::LanguageService;
 use bolo_runtime::meeting::MeetingRecorder;
 use bolo_runtime::speech::{run_options, SpeechService};
@@ -84,8 +83,12 @@ pub fn run(paths: &Paths, tests: &[String], audio: Option<PathBuf>) -> Result<()
             "mic" => microphone(&bench),
             "speech" => speech(&bench),
             "fallback" => fallback(&bench),
-            "insert" => insert(),
-            "dictation" => dictation(&bench),
+            #[cfg(windows)]
+            "insert" => typing::insert(),
+            #[cfg(windows)]
+            "dictation" => typing::dictation(&bench),
+            #[cfg(not(windows))]
+            "insert" | "dictation" => Ok(Verdict::Skipped("only automated on Windows so far".into())),
             "meeting" => meeting(&bench),
             "privacy" => privacy(&bench),
             other => Err(anyhow!("no such test; choose from {}", ALL.join(", "))).context(other.to_owned()),
@@ -279,196 +282,6 @@ fn fallback(bench: &Bench) -> Result<Verdict> {
         "exact words after {} ms. {notice}",
         waited.as_millis()
     )))
-}
-
-#[cfg(windows)]
-fn insert() -> Result<Verdict> {
-    use bolo_core::config::{InsertMethod, PasteKeys};
-    use bolo_platform::InsertOptions;
-
-    let clipboard = bolo_platform::desktop().clipboard_text();
-    let desktop = window::OnlyTestWindow(bolo_platform::desktop());
-    let window = window::TestWindow::open()?;
-    let mut details = Vec::new();
-    for (name, method, text) in [
-        (
-            "paste",
-            InsertMethod::Paste,
-            "Kal 3 baje milte hain.\nپاکستان ✓ naïve",
-        ),
-        ("type", InsertMethod::Type, "Typed: salam, C++ & #42 ✓"),
-    ] {
-        if !window.focus() {
-            return Ok(Verdict::Skipped(
-                "another window kept the keyboard focus; run this test from a terminal you are using".into(),
-            ));
-        }
-        window.clear();
-        let started = Instant::now();
-        desktop.insert(
-            text,
-            &InsertOptions {
-                method,
-                keys: PasteKeys::CtrlV,
-                restore_clipboard: true,
-                restore_delay: Duration::from_millis(250),
-            },
-        )?;
-        let arrived = window.wait_for(text, Duration::from_secs(2));
-        ensure!(
-            arrived,
-            "{name}: expected {text:?}, the window has {:?}",
-            window.text()
-        );
-        details.push(format!("{name} {} ms", started.elapsed().as_millis()));
-    }
-    std::thread::sleep(Duration::from_millis(600));
-    ensure!(
-        bolo_platform::desktop().clipboard_text() == clipboard,
-        "the clipboard was not restored"
-    );
-    Ok(Verdict::Passed(format!(
-        "{}, clipboard restored",
-        details.join(", ")
-    )))
-}
-
-#[cfg(not(windows))]
-fn insert() -> Result<Verdict> {
-    Ok(Verdict::Skipped("only automated on Windows so far".into()))
-}
-
-/// The whole path: key, microphone, recognition, rewriting, insertion, history.
-/// The recording stands in for the voice.
-#[cfg(windows)]
-fn dictation(bench: &Bench) -> Result<Verdict> {
-    let mut config = bench.config.clone();
-    config.audio.microphone = Some(format!("file:{}", bench.audio.display()));
-    config.audio.sounds = false;
-    config.hotkeys.behavior = HotkeyBehavior::Hold;
-    config.active_mode = modes::CLEAN.into();
-    config.history.keep_audio = false;
-    let length = samples_to_ms(decode::decode_file(&bench.audio)?.len());
-
-    let desktop: Arc<dyn Desktop> = Arc::new(window::OnlyTestWindow(bolo_platform::desktop()));
-    let language = LanguageService::new(
-        bench.launcher.clone(),
-        bench.paths.clone(),
-        Arc::clone(&desktop),
-        bench.hardware.clone(),
-        |_| {},
-    );
-    let history = Arc::new(Mutex::new(History::in_memory()?));
-    let (sender, updates) = mpsc::channel();
-    let sender = Mutex::new(sender);
-    let dictation = Dictation::start(
-        Services {
-            config: Arc::new(RwLock::new(config)),
-            paths: bench.paths.clone(),
-            launcher: bench.launcher.clone(),
-            desktop,
-            language: language.clone(),
-            history: Arc::clone(&history),
-        },
-        move |update| {
-            if let Ok(sender) = sender.lock() {
-                let _ = sender.send((Instant::now(), update));
-            }
-        },
-        |_| {},
-    );
-    dictation.settings_changed(bench.hardware.clone());
-    // As in daily use, both models are warm before the first sentence.
-    let ready = Instant::now();
-    while !matches!(
-        dictation.speech().status(),
-        bolo_runtime::speech::SpeechStatus::Ready { .. }
-    ) || language.status() == bolo_runtime::language::LanguageStatus::Starting
-    {
-        ensure!(
-            ready.elapsed() < Duration::from_secs(240),
-            "the models did not load"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    std::thread::sleep(Duration::from_secs(3));
-
-    // Only now, to borrow the keyboard for as short as possible.
-    let window = window::TestWindow::open()?;
-    if !window.focus() {
-        return Ok(Verdict::Skipped(
-            "the test window could not get the keyboard focus".into(),
-        ));
-    }
-    // A tap is not a hold: nothing may start.
-    dictation.hotkey(HotkeyEvent::Pressed(Action::Dictate));
-    std::thread::sleep(Duration::from_millis(60));
-    dictation.hotkey(HotkeyEvent::Released(Action::Dictate));
-    std::thread::sleep(Duration::from_millis(400));
-    let started = updates
-        .try_iter()
-        .any(|(_, update)| matches!(update, Update::Stage { .. }));
-    ensure!(!started, "tapping the key started a dictation");
-
-    dictation.hotkey(HotkeyEvent::Pressed(Action::Dictate));
-    std::thread::sleep(Duration::from_millis(length as u64 + 500));
-    let released = Instant::now();
-    dictation.hotkey(HotkeyEvent::Released(Action::Dictate));
-    let mut finished = None;
-    let deadline = released + Duration::from_secs(60);
-    while finished.is_none() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match updates
-            .recv_timeout(left)
-            .context("nothing was inserted within 60 s")?
-        {
-            (at, Update::Finished { entry }) => finished = Some((at, entry)),
-            (
-                _,
-                Update::Stage {
-                    stage: stage @ (Stage::Failed | Stage::Dismissed),
-                    message,
-                    ..
-                },
-            ) => bail!("{stage:?}: {message}"),
-            _ => {}
-        }
-    }
-    let (at, entry) = finished.context("no result")?;
-    ensure!(
-        window.wait_for(&entry.final_text, Duration::from_secs(2)),
-        "the window has {:?} instead of {:?}",
-        window.text(),
-        entry.final_text
-    );
-    std::thread::sleep(Duration::from_millis(700));
-    dictation.shutdown();
-    language.stop();
-    check_words(bench, &entry.raw_text)?;
-    let stored = history
-        .lock()
-        .map_err(|_| anyhow!("history lock"))?
-        .list("", None, 10, 0)?;
-    ensure!(
-        stored.len() == 1 && stored[0].final_text == entry.final_text,
-        "not in the history"
-    );
-    Ok(Verdict::Passed(format!(
-        "heard \"{}\", inserted \"{}\" {} ms after the key was released{}",
-        entry.raw_text,
-        entry.final_text,
-        at.duration_since(released).as_millis(),
-        if entry.notice.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", entry.notice)
-        }
-    )))
-}
-
-#[cfg(not(windows))]
-fn dictation(_bench: &Bench) -> Result<Verdict> {
-    Ok(Verdict::Skipped("only automated on Windows so far".into()))
 }
 
 /// Both sides of a call are recorded and stay in step.

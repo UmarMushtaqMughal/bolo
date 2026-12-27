@@ -75,7 +75,7 @@ fn hotkey(shortcut: &Shortcut) -> Option<HotKey> {
     flags.set(Mods::CONTROL, modifiers.ctrl);
     flags.set(Mods::ALT, modifiers.alt);
     flags.set(Mods::SHIFT, modifiers.shift);
-    flags.set(Mods::SUPER, modifiers.meta);
+    flags.set(Mods::META, modifiers.meta);
     let code_name = match key.as_str() {
         ";" => "Semicolon".to_owned(),
         "=" => "Equal".to_owned(),
