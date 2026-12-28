@@ -291,7 +291,8 @@ pub const MODELS: &[ModelSpec] = &[
         name: "Hinglish Swift",
         summary: "A tiny Roman Hindi/Urdu model for old computers. Quick, but makes more mistakes.",
         languages: "Roman Hindi/Urdu, English",
-        language: Some("hi"),
+        // It was trained to write Hindi as if it were English, and knows no other code.
+        language: Some("en"),
         takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",

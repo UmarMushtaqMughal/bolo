@@ -380,6 +380,7 @@ impl SpeechService {
                 live: true,
                 drafts,
                 options,
+                turns: Vec::new(),
             },
             &[],
         )

@@ -2,6 +2,13 @@
 
 The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
 
+## 0.2.1
+
+- Hinglish Swift, the small speech model for old computers, works. Before, it only said "unsupported language".
+- The Windows package starts again by itself after an update. Before, Windows closed Bolo to install the new version and left it closed.
+- Meetings with *Tell the others apart*: everybody's words are on lines of their own, also when people answer each other quickly. Before, two of them could end up under one name.
+- Meeting notes and *To English* know the days: "saumwar ko" is on Monday, "jumme tak" is by Friday. Below the notes Bolo points out a day or a number that nobody said.
+
 ## 0.2.0
 
 **Bolo keeps itself up to date, comes as a Windows package, and lets you choose its models.**

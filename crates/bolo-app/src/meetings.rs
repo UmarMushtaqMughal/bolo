@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bolo_core::history::TimedText;
-use bolo_runtime::batch::{Batch, BatchError, Control};
+use bolo_runtime::batch::{BatchError, Control};
 use bolo_runtime::meeting::{self, MeetingRecorder, Recording};
 use serde::Serialize;
 use tauri::Emitter;
@@ -187,27 +187,21 @@ fn work(
     control: &Control,
 ) -> Result<(i64, Option<String>), BatchError> {
     let config = state.config();
-    let hardware = state.hardware();
-    let (entry, segments) = {
-        let mut batch = Batch::start(&state.launcher, &state.paths, &config, &hardware, control)?;
-        let (mut entry, segments) = meeting::transcribe(
-            recording,
-            &mut batch,
-            &state.paths,
-            &config.meetings,
-            hardware.background_threads(),
-            control,
-            |progress| {
-                let (step, share) = (progress.step, progress.share);
-                set_work(state, Work::Working { step, share });
-            },
-        )?;
-        if !title.trim().is_empty() {
-            entry.title = title;
-        }
-        (entry, segments)
-        // The speech model is freed here, before the notes are written.
-    };
+    let (mut entry, segments) = meeting::transcribe(
+        recording,
+        &state.launcher,
+        &state.paths,
+        &config,
+        &state.hardware(),
+        control,
+        |progress| {
+            let (step, share) = (progress.step, progress.share);
+            set_work(state, Work::Working { step, share });
+        },
+    )?;
+    if !title.trim().is_empty() {
+        entry.title = title;
+    }
     // Saved before the notes: whatever happens to them, the transcript is safe.
     let id = lock(&state.history)
         .add(&entry, &segments)

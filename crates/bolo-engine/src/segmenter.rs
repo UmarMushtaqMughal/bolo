@@ -22,6 +22,8 @@ const MIN_SPEECH_FRAMES: usize = 4;
 const PADDING: usize = 250 * SAMPLES_PER_MS;
 /// Silence between two stretches of speech, in frames.
 const STRETCH_GAP: usize = 500 * SAMPLES_PER_MS / FRAME;
+/// How far from the stated time the pause between two people may be, in frames.
+const TURN_SLACK: usize = 350 * SAMPLES_PER_MS / FRAME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -91,6 +93,8 @@ pub enum Work {
 
 pub struct Segmenter {
     settings: Settings,
+    /// Where another person takes over, in samples.
+    turns: VecDeque<usize>,
     /// Finished pieces nobody has asked for yet.
     ready: VecDeque<Work>,
     /// Speech probability of every frame since `start`.
@@ -109,6 +113,7 @@ impl Segmenter {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
+            turns: VecDeque::new(),
             ready: VecDeque::new(),
             frames: Vec::new(),
             start: 0,
@@ -118,6 +123,16 @@ impl Segmenter {
             speech_frames: 0,
             drafted_until: 0,
         }
+    }
+
+    /// Nobody's words end up in the same piece as someone else's. `turns` are
+    /// the times in milliseconds at which another person takes over, in order.
+    pub fn with_turns(mut self, turns: &[i64]) -> Self {
+        self.turns = turns
+            .iter()
+            .map(|at| usize::try_from(*at).unwrap_or(0) * SAMPLES_PER_MS)
+            .collect();
+        self
     }
 
     fn end(&self) -> usize {
@@ -136,10 +151,33 @@ impl Segmenter {
             self.last_speech_end = frame_start + FRAME;
             self.speech_frames += 1;
         }
-        if let Some(cut) = self.due() {
-            let work = self.commit(cut);
-            self.ready.push_back(work);
+        if let Some(cut) = self.turn_end().or_else(|| self.due()) {
+            self.commit(cut);
         }
+    }
+
+    /// Where the person who has been speaking stops, once another has begun.
+    fn turn_end(&mut self) -> Option<usize> {
+        while let Some(at) = self.turns.front().copied() {
+            if self.end() < at + TURN_SLACK * FRAME {
+                return None;
+            }
+            self.turns.pop_front();
+            // The last piece may have ended in the same pause.
+            if at <= self.start {
+                continue;
+            }
+            let frame = (at - self.start) / FRAME;
+            let cut = self.quietest(frame.saturating_sub(TURN_SLACK), frame + TURN_SLACK);
+            let said = self.frames[..(cut - self.start) / FRAME]
+                .iter()
+                .filter(|probability| **probability >= SPEECH)
+                .count();
+            if said >= MIN_SPEECH_FRAMES {
+                return Some(cut);
+            }
+        }
+        None
     }
 
     /// Where to end the current piece, once it is time to.
@@ -243,16 +281,17 @@ impl Segmenter {
         (self.last_speech_end + PADDING).min(limit)
     }
 
-    fn commit(&mut self, cut: usize) -> Work {
+    /// End the current piece at `cut` and go on with what comes after it.
+    fn commit(&mut self, cut: usize) {
         let cut = (cut / FRAME * FRAME).clamp(self.start + FRAME, self.end());
         let first = self.first_speech.unwrap_or(self.start);
         let piece = Piece {
             audio: self.padded_start(first)..self.padded_end(cut).max(first + FRAME),
             last_stretch: self.last_stretch(cut),
         };
+        self.ready.push_back(Work::Commit { piece, next: cut });
         let rest = self.frames.split_off((cut - self.start) / FRAME);
         self.restart(cut, &rest);
-        Work::Commit { piece, next: cut }
     }
 
     fn restart(&mut self, start: usize, frames: &[f32]) {
@@ -286,9 +325,14 @@ impl Segmenter {
     }
 
     fn quietest_moment(&self, first: usize) -> usize {
-        const SPAN: usize = 7;
         let earliest = (first - self.start) / FRAME + self.settings.max_samples / FRAME / 2;
-        let latest = self.frames.len().saturating_sub(SPAN);
+        self.quietest(earliest, self.frames.len())
+    }
+
+    /// The middle of the quietest quarter of a second between two frames.
+    fn quietest(&self, earliest: usize, latest: usize) -> usize {
+        const SPAN: usize = 7;
+        let latest = latest.min(self.frames.len()).saturating_sub(SPAN);
         (earliest.min(latest)..=latest)
             .min_by(|a, b| {
                 let level = |at: usize| {
@@ -435,6 +479,46 @@ mod tests {
             "cut at {next}"
         );
         assert!(piece.audio.len() <= Settings::live(15, true).max_samples);
+    }
+
+    #[test]
+    fn a_piece_ends_where_another_person_takes_over() {
+        // Two people, a short pause between them that ends no piece by itself.
+        let talk = |segmenter: &mut Segmenter| {
+            let mut work = Vec::new();
+            for (seconds, probability) in [(3.0, 0.9), (0.3, 0.02), (2.5, 0.9), (0.3, 0.02), (4.0, 0.9)] {
+                work.extend(feed(segmenter, seconds, probability));
+            }
+            work
+        };
+        assert!(talk(&mut Segmenter::new(Settings::batch(30))).is_empty());
+
+        // The times are a little off, as they are in practice.
+        let mut segmenter = Segmenter::new(Settings::batch(30)).with_turns(&[0, 2_950, 6_150, 90_000]);
+        let work = talk(&mut segmenter);
+        let cuts: Vec<f32> = work
+            .iter()
+            .map(|work| match work {
+                Work::Commit { next, .. } => *next as f32 / SECOND as f32,
+                Work::Draft { .. } => panic!("{work:?}"),
+            })
+            .collect();
+        assert!(
+            matches!(cuts.as_slice(), [first, second]
+                if (2.9..3.35).contains(first) && (5.7..6.15).contains(second)),
+            "cut at {cuts:?}"
+        );
+        let last = segmenter.finish().unwrap().audio;
+        assert!(last.start >= (cuts[1] * SECOND as f32) as usize, "{last:?}");
+    }
+
+    #[test]
+    fn a_turn_without_words_makes_no_piece() {
+        let mut segmenter = Segmenter::new(Settings::batch(30)).with_turns(&[500, 1_000, 1_000, 5_000]);
+        assert!(feed(&mut segmenter, 2.0, 0.02).is_empty());
+        assert!(feed(&mut segmenter, 2.0, 0.9).is_empty());
+        assert_eq!(feed(&mut segmenter, 4.0, 0.02).len(), 1);
+        assert!(segmenter.finish().is_none());
     }
 
     #[test]

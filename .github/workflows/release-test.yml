@@ -42,6 +42,20 @@ jobs:
           if ((Get-Content "$data\models\some.gguf") -ne 'model') { throw 'The models were not taken over.' }
           if (-not (Select-String parakeet-v3 "$data\config.json")) { throw 'The settings were not taken over.' }
           if (Test-Path "$env:LOCALAPPDATA\Programs\Bolo\bolo.exe") { throw 'The files are still there.' }
+      - name: The engines work inside the package
+        run: |
+          Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
+          $family = (Get-AppxPackage therajpoots.Bolo).PackageFamilyName
+          $cli = "$env:LOCALAPPDATA\Microsoft\WindowsApps\$family\bolo-cli.exe"
+          Remove-Item "$env:LOCALAPPDATA\Packages\$family\LocalState\config.json"
+          & $cli models --install hinglish-swift
+          & $cli models --install qwen3.5-0.8b
+          $heard = (& $cli transcribe tests/audio/roman-urdu.flac --print) -join ' '
+          "Heard:   $heard"
+          if ($heard -notmatch 'pakistan') { throw 'The speech engine does not work.' }
+          $written = (& $cli rewrite --mode clean kal subah 10 baje meeting hai laptop saath le aana) -join ' '
+          "Written: $written"
+          if ($written -cnotmatch '^Kal .*10 baje') { throw 'The language engine does not work.' }
       - name: Uninstall
         run: |
           ./install.ps1 -Uninstall
@@ -62,6 +76,10 @@ jobs:
           cargo build --release --workspace
           New-Item -ItemType Directory old | Out-Null
           Copy-Item target/release/bolo.exe, target/release/bolo-cli.exe old
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: old/
       - name: Pack it
         env:
           SIGNING_PFX: ${{ secrets.SIGNING_PFX }}
@@ -90,3 +108,16 @@ jobs:
         with:
           name: pictures
           path: pictures/
+
+  models:
+    needs: update
+    if: always()
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: programs
+          path: programs
+      - name: Every model that can be chosen works
+        run: ./tests/models.ps1 -Cli programs/bolo-cli.exe

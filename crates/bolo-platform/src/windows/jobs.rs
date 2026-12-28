@@ -6,11 +6,11 @@
 //! engines, and the browser engine that draws the windows and would like to
 //! talk to Microsoft.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 use windows::core::PCWSTR;
@@ -23,7 +23,8 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_NET_RATE_CONTROL_FLAGS, JOB_OBJECT_NET_RATE_CONTROL_MAX_BANDWIDTH,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, CREATE_BREAKAWAY_FROM_JOB, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    GetCurrentProcess, OpenProcess, CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, PROCESS_SET_QUOTA,
+    PROCESS_TERMINATE,
 };
 
 /// Bytes per second a closed job may send to other computers. Not enough for a
@@ -73,13 +74,31 @@ pub fn adopt(process_id: u32) {
 /// Start a program that is not part of Bolo's jobs. Inside, the network would
 /// stay closed for it even after Bolo has ended.
 pub fn start_outside(program: &Path, arguments: &[String]) -> io::Result<()> {
-    let start = |flags: u32| {
+    outside(|flags| {
         Command::new(program)
             .args(arguments)
             .creation_flags(flags)
             .spawn()
             .map(|_| ())
-    };
+    })
+}
+
+/// The same, and wait for what it has to say.
+pub fn run_outside(program: &Path, arguments: &[OsString]) -> io::Result<Output> {
+    let child = outside(|flags| {
+        Command::new(program)
+            .args(arguments)
+            .creation_flags(flags | CREATE_NO_WINDOW.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+    })?;
+    child.wait_with_output()
+}
+
+/// `start` creates a process with these flags.
+fn outside<T>(start: impl FnOnce(u32) -> io::Result<T>) -> io::Result<T> {
     // SAFETY: the handle of the job is kept for as long as this process runs.
     unsafe {
         let Some(job) = own_job().filter(|job| limit(*job, JOB_OBJECT_LIMIT_BREAKAWAY_OK)) else {

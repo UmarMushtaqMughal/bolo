@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::history::TimedText;
 use crate::llm::{Lane, LlmClient, LlmError};
 use crate::prompt::Message;
-use crate::{guard, numbers};
+use crate::{calendar, guard, numbers};
 
 /// Characters of transcript per step, about 3,000 tokens of Roman Urdu.
 const PART: usize = 6_500;
@@ -44,7 +44,7 @@ pub fn write(
     let mut notes = ask(model, notes_prompt, label, &material, 900)?;
 
     let transcript: String = parts.join("\n");
-    let doubtful = guard::numbers_not_said(&transcript, &notes);
+    let doubtful = guard::doubtful(&transcript, &notes);
     if !doubtful.is_empty() {
         notes.push_str(&format!(
             "\n\n> Please check: {} {} not found in the transcript.",
@@ -76,8 +76,8 @@ fn split(segments: &[TimedText]) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut speaker = "";
     for segment in segments {
-        // Small models get Urdu number words wrong.
-        let text = numbers::to_digits(segment.text.trim());
+        // Small models get Urdu numbers and days wrong.
+        let text = calendar::to_english(&numbers::to_digits(segment.text.trim()));
         if text.is_empty() {
             continue;
         }
@@ -121,6 +121,17 @@ mod tests {
         ]);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].trim(), "Me: salam shuru karein \nThem: ji");
+    }
+
+    #[test]
+    fn numbers_and_days_are_worked_out_before() {
+        let parts = split(&[segment("Them", "agli meeting saumwar ko das baje hogi")]);
+        assert_eq!(parts[0].trim(), "Them: agli meeting Monday ko 10 baje hogi");
+        assert!(guard::doubtful(&parts[0], "- Next meeting on Monday at 10").is_empty());
+        assert_eq!(
+            guard::doubtful(&parts[0], "- Next meeting on Tuesday at 11"),
+            ["11", "Tuesday"]
+        );
     }
 
     #[test]

@@ -18,9 +18,13 @@ use tauri::{Manager, RunEvent};
 use state::AppState;
 
 fn main() {
-    // The same program also serves as the speech worker.
+    // The same program also serves as the speech worker, and as the installer of
+    // a new version.
     if launcher::run_as_helper() {
         return;
+    }
+    if let Some(result) = bolo_platform::package::run_as_installer() {
+        std::process::exit(result);
     }
     bolo_platform::wait_for_predecessor();
     let context = tauri::generate_context!();

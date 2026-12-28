@@ -12,7 +12,7 @@ use crate::guard;
 use crate::llm::{Completion, Lane, LlmClient, LlmError};
 use crate::modes::{ContextSource, Mode, ModeKind};
 use crate::vocabulary::Vocabulary;
-use crate::{language, numbers, prompt};
+use crate::{calendar, language, numbers, prompt};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Outcome {
@@ -64,9 +64,12 @@ pub fn finish(
         Err(reason) => return as_heard(Some(not_rewritten(&reason.to_string())), 0),
     };
 
-    // Where words may change, small models get Urdu number words wrong.
+    // Where words may change, small models get Urdu numbers and days wrong.
     let speech = match mode.kind {
-        ModeKind::Rewrite => numbers::to_digits(&transcript),
+        // What stays in Roman Urdu keeps its "jumme ko", and so does an order
+        // that is about another text.
+        ModeKind::Rewrite if mode.keep_language || context.is_some() => numbers::to_digits(&transcript),
+        ModeKind::Rewrite => calendar::to_english(&numbers::to_digits(&transcript)),
         _ => transcript.clone(),
     };
     let limit = prompt::max_tokens(mode.kind, &speech, context);
@@ -228,6 +231,16 @@ mod tests {
         assert!(wrong.notice.unwrap().contains("number"));
         let right = run(modes::ENGLISH, spoken, "The launch is on the 10th.");
         assert_eq!(right.text, "The launch is on the 10th.");
+    }
+
+    #[test]
+    fn a_wrong_day_is_not_used() {
+        let spoken = "meeting jumme ko das baje hai";
+        let wrong = run(modes::ENGLISH, spoken, "The meeting is on Thursday at 10.");
+        assert_eq!(wrong.text, spoken);
+        assert!(wrong.notice.unwrap().contains("Thursday"));
+        let right = run(modes::ENGLISH, spoken, "The meeting is on Friday at 10.");
+        assert!(right.rewritten, "{:?}", right.notice);
     }
 
     #[test]

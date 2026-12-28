@@ -7,14 +7,16 @@ use std::time::{Duration, Instant};
 
 use bolo_audio::capture::{Capture, Source};
 use bolo_audio::recorder::TrackRecorder;
-use bolo_core::config::MeetingConfig;
+use bolo_core::config::{Config, MeetingConfig};
+use bolo_core::hardware::Hardware;
 use bolo_core::history::{now_ms, Entry, EntryKind, TimedText};
 use bolo_core::llm::LlmClient;
 use bolo_core::{notes, Paths};
 use bolo_engine::SpeakerTurn;
 use serde::Serialize;
 
-use crate::batch::{Batch, BatchError, Control};
+use crate::batch::{self, Batch, BatchError, Control};
+use crate::launcher::Launcher;
 
 pub const ME: &str = "Me";
 pub const THEM: &str = "Them";
@@ -235,13 +237,14 @@ pub struct MeetingProgress {
     pub share: f32,
 }
 
-/// Transcribe both tracks and join them into one conversation.
+/// Transcribe both tracks and join them into one conversation. The models are
+/// loaded one after the other and are gone when this returns.
 pub fn transcribe(
     recording: &Recording,
-    batch: &mut Batch,
+    launcher: &Launcher,
     paths: &Paths,
-    config: &MeetingConfig,
-    speaker_threads: usize,
+    config: &Config,
+    hardware: &Hardware,
     control: &Control,
     mut progress: impl FnMut(MeetingProgress),
 ) -> Result<(Entry, Vec<TimedText>), BatchError> {
@@ -251,6 +254,22 @@ pub fn transcribe(
             share,
         });
     };
+    let mut turns = Vec::new();
+    if let Some(path) = recording
+        .system
+        .as_ref()
+        .filter(|_| config.meetings.detect_speakers)
+    {
+        report("Telling speakers apart", 0.0);
+        let threads = hardware.background_threads();
+        turns = match batch::find_speakers(launcher, path, paths, threads, control) {
+            Err(BatchError::Cancelled) => return Err(BatchError::Cancelled),
+            // Without speaker names the transcript is still complete.
+            found => found.unwrap_or_default(),
+        };
+    }
+    report("Loading the speech model", 0.0);
+    let mut batch = Batch::start(launcher, paths, config, hardware, control)?;
     let mut compute_ms = 0;
     let mut mine = Vec::new();
     if let Some(path) = &recording.microphone {
@@ -261,17 +280,12 @@ pub fn transcribe(
     }
     let mut theirs = Vec::new();
     if let Some(path) = &recording.system {
-        let result =
-            batch.transcribe_file(path, control, |share, _| report("Transcribing the others", share))?;
+        let result = batch.transcribe_turns(path, handovers(&turns), control, |share, _| {
+            report("Transcribing the others", share)
+        })?;
         compute_ms += result.compute_ms;
         theirs = result.segments;
-        if config.detect_speakers && !theirs.is_empty() {
-            report("Telling speakers apart", 0.0);
-            // Without speaker names the transcript is still complete.
-            if let Ok(turns) = batch.speakers(path, paths, speaker_threads, control) {
-                name_speakers(&mut theirs, &turns);
-            }
-        }
+        name_speakers(&mut theirs, &turns);
     }
     let segments = join(mine, theirs);
     let text = segments
@@ -303,8 +317,52 @@ pub fn write_notes(
     notes::write(segments, &config.notes_prompt, client, progress).map_err(|error| error.to_string())
 }
 
-/// Give each segment the speaker who talks most during it.
+/// When another person takes over, in milliseconds.
+fn handovers(turns: &[SpeakerTurn]) -> Vec<i64> {
+    /// A "haan" in between stays with whoever is talking: one word alone is not
+    /// enough for the speech model to go by.
+    const SHORTEST_MS: i64 = 900;
+    /// People breathe.
+    const LONGEST_BREATH_MS: i64 = 800;
+    let mut sorted = turns.to_vec();
+    sorted.sort_by_key(|turn| (turn.start_ms, turn.end_ms));
+    let mut whole: Vec<SpeakerTurn> = Vec::new();
+    for turn in sorted {
+        let before = whole
+            .iter_mut()
+            .rev()
+            .find(|before| before.speaker == turn.speaker);
+        match before {
+            Some(before) if turn.start_ms - before.end_ms <= LONGEST_BREATH_MS => {
+                before.end_ms = before.end_ms.max(turn.end_ms);
+            }
+            _ => whole.push(turn),
+        }
+    }
+    whole.retain(|turn| turn.end_ms - turn.start_ms >= SHORTEST_MS);
+
+    let mut handovers = Vec::new();
+    let mut talking: Option<SpeakerTurn> = None;
+    for turn in whole {
+        if let Some(before) = &talking {
+            // Who only talks into someone else's turn does not take over.
+            if turn.end_ms <= before.end_ms {
+                continue;
+            }
+            if turn.speaker != before.speaker {
+                // The middle of the pause, or of the moment when both talk.
+                handovers.push((before.end_ms + turn.start_ms) / 2);
+            }
+        }
+        talking = Some(turn);
+    }
+    handovers
+}
+
+/// Give each segment the speaker who talks most during it. They are numbered in
+/// the order in which they first speak.
 fn name_speakers(segments: &mut [TimedText], turns: &[SpeakerTurn]) {
+    let mut known: Vec<i32> = Vec::new();
     for segment in segments {
         let mut talking: Vec<(i32, i64)> = Vec::new();
         for turn in turns {
@@ -317,7 +375,14 @@ fn name_speakers(segments: &mut [TimedText], turns: &[SpeakerTurn]) {
             }
         }
         if let Some((speaker, _)) = talking.into_iter().max_by_key(|(_, total)| *total) {
-            segment.speaker = format!("Speaker {}", speaker + 1);
+            let number = known
+                .iter()
+                .position(|other| *other == speaker)
+                .unwrap_or_else(|| {
+                    known.push(speaker);
+                    known.len() - 1
+                });
+            segment.speaker = format!("Speaker {}", number + 1);
         }
     }
 }
@@ -402,21 +467,45 @@ mod tests {
         assert_eq!(join(mine, theirs).len(), 2);
     }
 
+    fn turn(start_ms: i64, end_ms: i64, speaker: i32) -> SpeakerTurn {
+        SpeakerTurn {
+            start_ms,
+            end_ms,
+            speaker,
+        }
+    }
+
+    #[test]
+    fn another_person_takes_over_between_two_turns() {
+        let turns = [
+            turn(0, 3_000, 0),
+            // A breath, not a new turn.
+            turn(3_400, 5_000, 0),
+            // "Haan" while the other one goes on.
+            turn(4_000, 4_300, 1),
+            turn(5_600, 9_000, 1),
+            // Both talk for a moment.
+            turn(8_600, 12_000, 0),
+            // Talks into the turn of someone else.
+            turn(9_500, 11_000, 2),
+            turn(14_000, 14_500, 2),
+        ];
+        assert_eq!(handovers(&turns), [5_300, 8_800]);
+        assert!(handovers(&turns[..2]).is_empty(), "one person");
+        assert!(handovers(&[]).is_empty());
+    }
+
     #[test]
     fn speakers_are_named_by_who_talks_most() {
         let mut segments = vec![
             said(0, 4_000, "pehla"),
             said(4_000, 8_000, "doosra"),
+            said(8_000, 9_000, "phir pehla"),
             said(20_000, 21_000, "?"),
         ];
-        let turn = |start_ms, end_ms, speaker| SpeakerTurn {
-            start_ms,
-            end_ms,
-            speaker,
-        };
-        name_speakers(&mut segments, &[turn(0, 3_900, 0), turn(3_900, 8_000, 1)]);
-        assert_eq!(segments[0].speaker, "Speaker 1");
-        assert_eq!(segments[1].speaker, "Speaker 2");
-        assert_eq!(segments[2].speaker, "", "nobody was detected");
+        let turns = [turn(0, 3_900, 2), turn(3_900, 8_000, 1), turn(8_000, 9_000, 2)];
+        name_speakers(&mut segments, &turns);
+        let speakers: Vec<&str> = segments.iter().map(|segment| segment.speaker.as_str()).collect();
+        assert_eq!(speakers, ["Speaker 1", "Speaker 2", "Speaker 1", ""]);
     }
 }

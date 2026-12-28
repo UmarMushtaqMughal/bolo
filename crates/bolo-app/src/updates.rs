@@ -271,18 +271,17 @@ fn install(state: &Arc<AppState>) -> Result<(), String> {
 
 fn replace_program(new: &Path, arguments: &[&str]) -> Result<(), String> {
     if package::is_package() {
-        // Windows ends this process on the way and starts the new version.
-        package::install(new, Some(&arguments.join(" "))).map_err(|problem| problem.to_string())?;
-    } else {
-        let program = std::env::current_exe().map_err(|error| error.to_string())?;
-        let folder = program.parent().ok_or("Bolo does not know its own folder.")?;
-        update::replace_files(new, folder).map_err(|error| {
-            format!(
-                "The files in {} could not be replaced: {error}.",
-                folder.display()
-            )
-        })?;
+        // This process is ended on the way, and the new version is started.
+        return package::install(new, Some(arguments)).map_err(|problem| problem.to_string());
     }
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let folder = program.parent().ok_or("Bolo does not know its own folder.")?;
+    update::replace_files(new, folder).map_err(|error| {
+        format!(
+            "The files in {} could not be replaced: {error}.",
+            folder.display()
+        )
+    })?;
     bolo_platform::start_successor(arguments).map_err(|problem| problem.to_string())
 }
 

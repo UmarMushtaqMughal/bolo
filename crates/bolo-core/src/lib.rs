@@ -1,5 +1,6 @@
 //! The parts of Bolo that do not touch the screen, keyboard or microphone.
 
+mod calendar;
 pub mod catalog;
 pub mod config;
 pub mod download;

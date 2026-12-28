@@ -42,7 +42,11 @@ pub mod package {
         false
     }
 
-    pub fn install(_file: &Path, _restart: Option<&str>) -> crate::Result<()> {
+    pub fn run_as_installer() -> Option<i32> {
+        None
+    }
+
+    pub fn install(_file: &Path, _start: Option<&[&str]>) -> crate::Result<()> {
         Err(super::other("This is a package for Windows."))
     }
 }

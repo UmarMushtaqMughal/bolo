@@ -117,6 +117,9 @@ fn main() {
     if launcher::run_as_helper() {
         return;
     }
+    if let Some(result) = package::run_as_installer() {
+        std::process::exit(result);
+    }
     let arguments = Arguments::parse();
     let paths = arguments
         .data

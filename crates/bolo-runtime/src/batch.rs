@@ -44,13 +44,89 @@ pub struct Control {
     pub pause: AtomicBool,
 }
 
-pub struct Batch {
+/// A worker process that takes its time.
+struct Helper {
     worker: Worker,
     events: Receiver<Event>,
+    paused: bool,
+}
+
+impl Helper {
+    fn start(launcher: &Launcher) -> Result<Self> {
+        let (sender, events) = mpsc::channel();
+        let worker = launcher
+            .speech_worker(true, false, move |event| {
+                let _ = sender.send(event);
+            })
+            .map_err(failed)?;
+        Ok(Self {
+            worker,
+            events,
+            paused: false,
+        })
+    }
+
+    fn send(&self, request: &Request, samples: &[f32]) -> Result<()> {
+        self.worker.send(request, samples).map_err(failed)
+    }
+
+    /// Wait briefly for an event, passing on pause and cancel.
+    fn next_event(&mut self, control: &Control) -> Result<Option<Event>> {
+        if control.cancel.load(Ordering::Relaxed) {
+            return Err(BatchError::Cancelled);
+        }
+        let pause = control.pause.load(Ordering::Relaxed);
+        if pause != self.paused {
+            self.paused = pause;
+            let _ = self.send(&Request::Pause { paused: pause }, &[]);
+        }
+        match self.events.recv_timeout(Duration::from_millis(120)) {
+            Ok(Event::Exited { .. }) | Err(RecvTimeoutError::Disconnected) => Err(BatchError::Failed(
+                "The speech worker stopped unexpectedly. The computer may be out of memory.".into(),
+            )),
+            Ok(event) => Ok(Some(event)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+        }
+    }
+}
+
+/// Who speaks when in one of Bolo's own recordings. This has a process of its
+/// own, so whatever happens to it, there is still a transcript.
+pub fn find_speakers(
+    launcher: &Launcher,
+    audio: &Path,
+    paths: &Paths,
+    threads: usize,
+    control: &Control,
+) -> Result<Vec<SpeakerTurn>> {
+    let model = catalog::find(catalog::SPEAKERS)
+        .filter(|spec| spec.is_installed(paths))
+        .ok_or_else(|| failed("Speaker detection is not downloaded yet. Get it in Models."))?;
+    let engine = catalog::engine(Component::Speech).ok_or_else(|| failed("no speech engine"))?;
+    let mut helper = Helper::start(launcher)?;
+    let request = Request::Speakers {
+        id: 1,
+        engine: engine.folder(paths),
+        model: model.path(paths),
+        audio: audio.to_path_buf(),
+        threads,
+    };
+    helper.send(&request, &[])?;
+    loop {
+        match helper.next_event(control)? {
+            Some(Event::Speakers { turns, .. }) => return Ok(turns),
+            Some(Event::Failed { message, .. }) => return Err(BatchError::Failed(message)),
+            _ => {}
+        }
+    }
+}
+
+/// Transcribes long audio with one speech model, kept loaded between files.
+pub struct Batch {
+    helper: Helper,
     model: SpeechModel,
     options: RunOptions,
     next_id: u64,
-    paused: bool,
     /// Which device is used, for display.
     pub device: String,
 }
@@ -84,24 +160,17 @@ impl Batch {
         options: RunOptions,
         control: &Control,
     ) -> Result<Self> {
-        let (sender, events) = mpsc::channel();
-        let worker = launcher
-            .speech_worker(true, false, move |event| {
-                let _ = sender.send(event);
-            })
-            .map_err(failed)?;
-        worker.send(&Request::Load(request), &[]).map_err(failed)?;
+        let helper = Helper::start(launcher)?;
+        helper.send(&Request::Load(request), &[])?;
         let mut batch = Self {
-            worker,
-            events,
+            helper,
             model,
             options,
             next_id: 1,
-            paused: false,
             device: String::new(),
         };
         loop {
-            match batch.next_event(control)? {
+            match batch.helper.next_event(control)? {
                 Some(Event::Loaded { device, .. }) => {
                     batch.device = device;
                     return Ok(batch);
@@ -116,30 +185,23 @@ impl Batch {
         &self.model.name
     }
 
-    /// Wait briefly for an event, passing on pause and cancel.
-    fn next_event(&mut self, control: &Control) -> Result<Option<Event>> {
-        if control.cancel.load(Ordering::Relaxed) {
-            return Err(BatchError::Cancelled);
-        }
-        let pause = control.pause.load(Ordering::Relaxed);
-        if pause != self.paused {
-            self.paused = pause;
-            let _ = self.worker.send(&Request::Pause { paused: pause }, &[]);
-        }
-        match self.events.recv_timeout(Duration::from_millis(120)) {
-            Ok(Event::Exited { .. }) | Err(RecvTimeoutError::Disconnected) => Err(BatchError::Failed(
-                "The speech worker stopped unexpectedly. The computer may be out of memory.".into(),
-            )),
-            Ok(event) => Ok(Some(event)),
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-        }
-    }
-
     /// Transcribe a media file. `progress` receives the finished share from 0
     /// to 1 and the newest text.
     pub fn transcribe_file(
         &mut self,
         path: &Path,
+        control: &Control,
+        progress: impl FnMut(f32, &str),
+    ) -> Result<Transcribed> {
+        self.transcribe_turns(path, Vec::new(), control, progress)
+    }
+
+    /// As `transcribe_file`, but no segment has the words of two people.
+    /// `turns` are the times in milliseconds at which another one takes over.
+    pub fn transcribe_turns(
+        &mut self,
+        path: &Path,
+        turns: Vec<i64>,
         control: &Control,
         mut progress: impl FnMut(f32, &str),
     ) -> Result<Transcribed> {
@@ -150,8 +212,9 @@ impl Batch {
             live: false,
             drafts: false,
             options: self.options.clone(),
+            turns,
         };
-        self.worker.send(&begin, &[]).map_err(failed)?;
+        self.helper.send(&begin, &[])?;
 
         let mut buffer: Vec<f32> = Vec::with_capacity(SAMPLE_RATE as usize * 2);
         let mut total_ms = 0i64;
@@ -165,17 +228,17 @@ impl Batch {
             if buffer.len() < SAMPLE_RATE as usize {
                 return ControlFlow::Continue(());
             }
-            let sent = self.worker.send(&Request::Audio { id }, &buffer);
+            let sent = self.helper.send(&Request::Audio { id }, &buffer);
             waiting_ms += samples_to_ms(buffer.len());
             buffer.clear();
             if let Err(error) = sent {
-                problem = Some(failed(error));
+                problem = Some(error);
                 return ControlFlow::Break(());
             }
             loop {
                 // Take what is there; only wait when far ahead.
                 if waiting_ms < MAX_BACKLOG_MS && !control.cancel.load(Ordering::Relaxed) {
-                    match self.events.try_recv() {
+                    match self.helper.events.try_recv() {
                         Ok(event) => {
                             if let Err(error) = note(&event, id, total_ms, &mut waiting_ms, &mut progress) {
                                 problem = Some(error);
@@ -186,7 +249,7 @@ impl Batch {
                         Err(_) => return ControlFlow::Continue(()),
                     }
                 }
-                match self.next_event(control) {
+                match self.helper.next_event(control) {
                     Ok(Some(event)) => {
                         if let Err(error) = note(&event, id, total_ms, &mut waiting_ms, &mut progress) {
                             problem = Some(error);
@@ -202,26 +265,24 @@ impl Batch {
             }
         });
         if let Some(problem) = problem {
-            let _ = self.worker.send(&Request::Cancel { id }, &[]);
+            let _ = self.helper.send(&Request::Cancel { id }, &[]);
             return Err(problem);
         }
         let info = info.map_err(|error| {
-            let _ = self.worker.send(&Request::Cancel { id }, &[]);
+            let _ = self.helper.send(&Request::Cancel { id }, &[]);
             failed(error)
         })?;
         if !buffer.is_empty() {
-            self.worker
-                .send(&Request::Audio { id }, &buffer)
-                .map_err(failed)?;
+            self.helper.send(&Request::Audio { id }, &buffer)?;
         }
-        self.worker.send(&Request::Finish { id }, &[]).map_err(failed)?;
+        self.helper.send(&Request::Finish { id }, &[])?;
         let total_ms = info.duration_ms;
         loop {
-            let event = match self.next_event(control) {
+            let event = match self.helper.next_event(control) {
                 Ok(Some(event)) => event,
                 Ok(None) => continue,
                 Err(error) => {
-                    let _ = self.worker.send(&Request::Cancel { id }, &[]);
+                    let _ = self.helper.send(&Request::Cancel { id }, &[]);
                     return Err(error);
                 }
             };
@@ -243,37 +304,6 @@ impl Batch {
                 continue;
             }
             note(&event, id, total_ms, &mut waiting_ms, &mut progress)?;
-        }
-    }
-
-    /// Who speaks when in one of Bolo's own recordings.
-    pub fn speakers(
-        &mut self,
-        audio: &Path,
-        paths: &Paths,
-        threads: usize,
-        control: &Control,
-    ) -> Result<Vec<SpeakerTurn>> {
-        let model = catalog::find(catalog::SPEAKERS)
-            .filter(|spec| spec.is_installed(paths))
-            .ok_or_else(|| failed("Speaker detection is not downloaded yet. Get it in Models."))?;
-        let engine = catalog::engine(Component::Speech).ok_or_else(|| failed("no speech engine"))?;
-        let id = self.next_id;
-        self.next_id += 1;
-        let request = Request::Speakers {
-            id,
-            engine: engine.folder(paths),
-            model: model.path(paths),
-            audio: audio.to_path_buf(),
-            threads,
-        };
-        self.worker.send(&request, &[]).map_err(failed)?;
-        loop {
-            match self.next_event(control)? {
-                Some(Event::Speakers { id: done, turns }) if done == id => return Ok(turns),
-                Some(Event::Failed { message, .. }) => return Err(BatchError::Failed(message)),
-                _ => {}
-            }
         }
     }
 }

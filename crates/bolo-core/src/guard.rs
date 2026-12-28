@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::modes::{Example, ModeKind};
-use crate::{numbers, repair};
+use crate::{calendar, numbers, repair};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
@@ -120,8 +120,8 @@ pub fn review(
     if let Some(number) = invented_number(&source, &written) {
         return Err(Rejection::InventedNumber(number));
     }
-    if let Some(name) = invented_date(&words(&source), &written_words) {
-        return Err(Rejection::InventedDate(name));
+    if let Some(name) = calendar::not_said(&words(&source), &written_words).first() {
+        return Err(Rejection::InventedDate((*name).to_owned()));
     }
     // With a context, the speech is an instruction and not part of the result.
     if context.trim().is_empty() {
@@ -406,41 +406,6 @@ fn invented_number(source: &str, written: &str) -> Option<String> {
         .find(|number| !values.contains(number) && number != "00")
 }
 
-/// Weekdays and months with their names in Urdu. Not May, which is also a verb.
-const CALENDAR: &[&[&str]] = &[
-    &["monday", "peer", "pir", "somwar"],
-    &["tuesday", "mangal"],
-    &["wednesday", "budh"],
-    &["thursday", "jumerat", "jumeraat"],
-    &["friday", "jumma", "jumme", "juma"],
-    &["saturday", "hafta", "hafte", "haftay", "sanichar"],
-    &["sunday", "itwar", "itwaar"],
-    &["january", "janwari"],
-    &["february", "farwari"],
-    &["march"],
-    &["april"],
-    &["june", "joon"],
-    &["july", "julai"],
-    &["august", "agast"],
-    &["september", "sitambar"],
-    &["october", "aktobar"],
-    &["november", "nawambar"],
-    &["december", "disambar"],
-];
-
-/// A weekday or month in `written` that was not said: "dus tareekh" is not
-/// October 10.
-fn invented_date(said: &[String], written: &[String]) -> Option<String> {
-    written
-        .iter()
-        .find(|word| {
-            CALENDAR.iter().any(|names| {
-                names.contains(&word.as_str()) && !said.iter().any(|other| names.contains(&other.as_str()))
-            })
-        })
-        .cloned()
-}
-
 /// Digits that were said but are missing in `written`, where they may also stand
 /// as words.
 fn lost_number(spoken: &str, written: &str) -> Option<String> {
@@ -505,6 +470,15 @@ fn lost_negation(spoken: &str, written: &str) -> bool {
         && !words(written)
             .iter()
             .any(|word| negates(word) || OTHERWISE.contains(&word.as_str()))
+}
+
+/// What notes state although it does not occur in the transcript: numbers,
+/// weekdays and months.
+pub(crate) fn doubtful(transcript: &str, notes: &str) -> Vec<String> {
+    let dates = calendar::not_said(&words(transcript), &words(notes));
+    let mut doubtful = numbers_not_said(transcript, notes);
+    doubtful.extend(dates.into_iter().map(str::to_owned));
+    doubtful
 }
 
 /// Every number in `written` that does not occur in `source`.
@@ -721,7 +695,7 @@ mod tests {
         assert!(check("aa rahe ho ya nahi", "Are you coming?").is_ok());
         assert_eq!(
             check("launch 10 tareekh ko hai", "The launch is on October 10."),
-            Err(Rejection::InventedDate("october".into()))
+            Err(Rejection::InventedDate("October".into()))
         );
         assert!(check("budh ko 10 baje", "On Wednesday at 10.").is_ok());
         // An instruction for a selected text.

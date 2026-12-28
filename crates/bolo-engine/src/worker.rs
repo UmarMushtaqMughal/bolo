@@ -79,6 +79,8 @@ struct Stream {
     live: bool,
     drafts: bool,
     options: RunOptions,
+    /// When another person takes over, in milliseconds.
+    turns: Vec<i64>,
     /// Audio from `offset` on; what is final has been dropped.
     audio: Vec<f32>,
     offset: usize,
@@ -171,6 +173,7 @@ fn receive_loop(shared: &Shared) -> io::Result<()> {
                 live,
                 drafts,
                 options,
+                turns,
             } => {
                 shared.cancel.store(true, Ordering::Relaxed);
                 state.stream = Some(Stream {
@@ -178,6 +181,7 @@ fn receive_loop(shared: &Shared) -> io::Result<()> {
                     live,
                     drafts,
                     options,
+                    turns,
                     audio: Vec::new(),
                     offset: 0,
                     received: 0,
@@ -269,6 +273,7 @@ fn detect(stream: &mut Stream, voice: &mut Voice, window_seconds: u32) {
         } else {
             Settings::batch(window_seconds)
         })
+        .with_turns(&stream.turns)
     });
     let samples = std::mem::take(&mut stream.undetected);
     let probabilities = match voice {

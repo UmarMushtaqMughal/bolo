@@ -20,6 +20,8 @@ use crate::paths::Paths;
 const LATEST: &str = "https://api.github.com/repos/therajpoots/bolo/releases/latest";
 /// Ends the name of a file that made room for a newer one.
 const OLD: &str = "old";
+/// A copy of the program that replaces the package it came from.
+pub const INSTALLER: &str = "bolo-installer.exe";
 /// Everything a release may put next to the program.
 const PROGRAM_FILES: &[&str] = &[
     "bolo.exe",
@@ -266,7 +268,7 @@ pub fn tidy_up(folder: &Path, paths: &Paths) {
         }
     }
     for (path, name) in files(&paths.updates()) {
-        if package_version(&name).is_some_and(|version| version <= current()) {
+        if name == INSTALLER || package_version(&name).is_some_and(|version| version <= current()) {
             let _ = fs::remove_file(path);
         }
     }
@@ -389,7 +391,11 @@ mod tests {
 
         let paths = Paths::at(program.join("data"));
         fs::create_dir_all(paths.updates()).unwrap();
-        for name in ["bolo-0.0.1-windows-x64.zip", "bolo-99.0.0-windows-x64.zip"] {
+        for name in [
+            "bolo-0.0.1-windows-x64.zip",
+            "bolo-99.0.0-windows-x64.zip",
+            INSTALLER,
+        ] {
             fs::write(paths.updates().join(name), "").unwrap();
         }
         fs::write(program.join("mine.1.old"), "keep").unwrap();
@@ -397,6 +403,7 @@ mod tests {
         assert!(!program.join("bolo.exe.1.old").exists());
         assert!(program.join("mine.1.old").exists(), "not one of Bolo's files");
         assert!(!paths.updates().join("bolo-0.0.1-windows-x64.zip").exists());
+        assert!(!paths.updates().join(INSTALLER).exists());
         assert!(paths.updates().join("bolo-99.0.0-windows-x64.zip").exists());
         fs::remove_dir_all(folder).unwrap();
     }

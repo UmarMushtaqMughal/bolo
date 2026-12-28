@@ -45,6 +45,10 @@ pub enum Request {
         live: bool,
         drafts: bool,
         options: RunOptions,
+        /// Times in milliseconds at which another person takes over. Nobody's
+        /// words end up in the same segment as someone else's.
+        #[serde(default)]
+        turns: Vec<i64>,
     },
     /// Carries samples as its payload.
     Audio {
