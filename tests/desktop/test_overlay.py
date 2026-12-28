@@ -378,16 +378,17 @@ def test_designs(bolo):
         " return window.__TAURI__.core.invoke('save_config', { config }).then(() => true); })"
     )
     demonstrate = "window.__TAURI__.core.invoke('demonstrate_overlay').then(() => true)"
-    for design in ("orb", "mini", "orb", "mini"):
+    for design in ("bar", "orb", "mini", "bar", "mini"):
         main.run(choose % design)
         main.run(demonstrate)
         wait_for(f"the {design} shows itself", overlays, 15)
         time.sleep(1.2)
         [(_, _, width, _)] = overlays()
-        check(f"and it is the {design}", (width > 400) == (design == "orb"), str(width))
+        # The bar and the orb share a wide page; Bolo draws the mini itself.
+        check(f"and it is the {design}", (width > 400) == (design != "mini"), str(width))
         photograph(f"settings-{design}")
         goes_away("in the settings too")
-    check("the page of the orb is gone", not windows_called("Bolo status"))
+    check("the page of the bar and the orb is gone", not windows_called("Bolo status"))
 
     main.run("window.__TAURI__.core.invoke('window_action', { action: 'hide' }).then(() => true)")
     check("a closed window is kept for a moment", bolo.has_browser())
@@ -395,7 +396,7 @@ def test_designs(bolo):
     check("and Bolo stays", bolo.process.poll() is None)
     subprocess.run([bolo.folder / "bolo.exe"], cwd=bolo.folder, env={**os.environ, **ENVIRONMENT}, timeout=30)
     drawn = "document.querySelectorAll('#navigation button').length"
-    wait_for("the window comes back", lambda: find_page("Bolo").run(drawn) == 8, 30)
+    wait_for("the window comes back", lambda: find_page("Bolo").run(drawn) == 6, 30)
 
 
 def main(source):

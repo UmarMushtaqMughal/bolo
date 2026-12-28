@@ -149,6 +149,11 @@ fn person(account: &str) -> Option<String> {
     })
 }
 
+/// The notes after somebody has been given a name.
+pub fn renamed(notes: &str, from: &str, to: &str) -> String {
+    replace_words(notes, if from == THEM { OTHERS } else { from }, to)
+}
+
 /// Write notes for a meeting. `prompt` is the one from the settings, `me` the
 /// name of the user. `progress` receives values from 0.0 to 1.0.
 pub fn write(

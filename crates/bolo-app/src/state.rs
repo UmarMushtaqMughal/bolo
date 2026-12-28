@@ -16,6 +16,7 @@ use bolo_platform::{package, Action, Desktop, Hotkeys, Shortcut};
 use bolo_runtime::dictation::{Dictation, Services, Stage, Update};
 use bolo_runtime::files::{FileQueue, JobState};
 use bolo_runtime::language::LanguageService;
+use bolo_runtime::microphone::MicrophoneTest;
 use bolo_runtime::Launcher;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -38,6 +39,8 @@ pub struct AppState {
     pub meetings: Meetings,
     pub updates: Updates,
     pub overlay: Overlay,
+    /// Runs while the settings show how loud the microphone is.
+    pub microphone_test: Mutex<Option<MicrophoneTest>>,
     config: Arc<RwLock<Config>>,
     memory: Mutex<Memory>,
     hardware: Mutex<Hardware>,
@@ -149,6 +152,7 @@ impl AppState {
             meetings: Meetings::default(),
             updates: Updates::default(),
             overlay: Overlay::new(app),
+            microphone_test: Mutex::new(None),
             config,
             hardware: Mutex::new(hardware),
             dictation: OnceLock::new(),
@@ -243,8 +247,31 @@ impl AppState {
         }
     }
 
+    pub fn stop_microphone_test(&self) {
+        self.end_test(None);
+    }
+
+    /// An old timeout or a page being unloaded must not stop a later test.
+    pub fn end_test(&self, id: Option<u64>) {
+        let test = lock(&self.microphone_test).take_if(|test| id.is_none_or(|id| id == test.id));
+        if let Some(test) = test {
+            let id = test.id;
+            drop(test);
+            let _ = self.app.emit("microphone-test-ended", id);
+        }
+    }
+
     /// Runs on the dictation thread, so nothing here may wait for a window.
     fn on_dictation(self: &Arc<Self>, update: &Update) {
+        if matches!(
+            update,
+            Update::Stage {
+                stage: Stage::Starting,
+                ..
+            }
+        ) {
+            self.stop_microphone_test();
+        }
         let _ = self.app.emit("dictation", update);
         overlay::follow(self, update);
         if let Update::Stage { stage, .. } = update {
@@ -507,6 +534,7 @@ impl AppState {
         self.cancel_install.store(true, Ordering::Relaxed);
         self.updates.shutdown();
         lock(&self.hotkeys).take();
+        self.stop_microphone_test();
         self.meetings.shutdown();
         self.files.shutdown();
         self.dictation().shutdown();

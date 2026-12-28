@@ -293,7 +293,7 @@ pub fn finish(state: &Arc<AppState>, is_new: bool) {
             update::tidy_up(folder, &state.paths);
         }
         if is_new {
-            // The orb's page has to be there first.
+            // The bar's page has to be there first.
             std::thread::sleep(Duration::from_secs(3));
             overlay::note(
                 &state,

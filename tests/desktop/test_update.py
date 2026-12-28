@@ -79,7 +79,7 @@ def press_install(pictures):
     text = offer.run("document.getElementById('offer').innerText")
     newest = newest_version()
     check(f"it offers {newest}", f"Bolo {newest} is ready" in text and f"You have {old}" in text)
-    check("it says what is new", len(offer.run("document.querySelector('.offer .sheet').innerText")) > 40)
+    check("it says what is new", len(offer.run("document.querySelector('.offer .offer-news').innerText")) > 40)
     pictures.mkdir(parents=True, exist_ok=True)
     (pictures / "question.png").write_bytes(offer.picture())
     closed = "window.__TAURI__.core.invoke('network_report').then((report) => report.enforced && !report.errands.length)"

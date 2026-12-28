@@ -1,14 +1,17 @@
-// The choice between the two designs of what shows that Bolo listens, each with
+// The choice of designs of what shows that Bolo listens, each with
 // a picture of itself. The pictures move only while the pointer is on them.
 
+import { createOrb } from "./orb.js";
+import { createBar } from "./bar.js";
 import { h } from "./dom.js";
 import { createMini } from "./mini.js";
-import { createOrb } from "./orb.js";
 import { loudness } from "./voice.js";
 
+/** The first name is the one in the settings file; see config.rs. */
 const DESIGNS = [
-  ["mini", "Mini", "A small oval of dark glass, and the lightest choice. Its bars are green while you speak, blue while Bolo writes, and red when something went wrong."],
-  ["orb", "Orb", "A glowing ball, and below it your words while you say them."],
+  ["bar", "Bar", "Your voice, the mode, the time, and your words while you say them."],
+  ["orb", "Orb", "The original glowing ball, with your words underneath."],
+  ["mini", "Mini", "A small oval of dark glass, and the lightest choice. Green while you speak, blue while Bolo writes, red when something went wrong."],
 ];
 
 function picture(design) {
@@ -16,32 +19,36 @@ function picture(design) {
     const canvas = h("canvas", { class: "orb" });
     return { element: canvas, make: () => createOrb(canvas) };
   }
-  const oval = h("span", { class: "mini" }, h("span", { class: "bars" }), h("span", { class: "words" }));
-  return { element: oval, make: () => createMini(oval) };
+  if (design === "bar") {
+    const bar = h("span", { class: "bar" });
+    return { element: bar, make: () => createBar(bar) };
+  }
+  const mini = h("span", { class: "mini" }, h("span", { class: "bars" }), h("span", { class: "words" }));
+  return { element: mini, make: () => createMini(mini) };
 }
 
 function card([design, name, text], chosen, onChoose) {
   const { element, make } = picture(design);
   let look = null;
   let voice;
-  let still;
+  let settle;
 
   const move = () => {
+    clearTimeout(settle);
     clearInterval(voice);
-    clearTimeout(still);
     look ??= make();
     look.setState("listening");
     look.start();
     const begun = performance.now();
-    voice = setInterval(() => look.setLevel(loudness((performance.now() - begun) / 1000 + 0.2)), 33);
+    voice = setInterval(() => {
+      const seconds = (performance.now() - begun) / 1000;
+      look.setLevel(loudness(seconds + 0.2), { seconds });
+    }, 33);
   };
-  /** Stops in the middle of a word, so that there is something to see. */
-  const rest = (after = 0) => {
-    clearTimeout(still);
-    still = setTimeout(() => {
-      clearInterval(voice);
-      look?.stop();
-    }, after);
+  const rest = () => {
+    clearInterval(voice);
+    look?.setState("idle");
+    look?.stop();
   };
 
   const input = h("input", {
@@ -53,7 +60,7 @@ function card([design, name, text], chosen, onChoose) {
   });
   const label = h(
     "label",
-    { class: "design", onPointerenter: move, onPointerleave: () => rest() },
+    { class: "design", onPointerenter: move, onPointerleave: rest },
     h("span", { class: "design-screen", "aria-hidden": "true" }, element),
     h("span", { class: "design-name" }, input, name),
     h("span", { class: "design-text" }, text),
@@ -62,8 +69,10 @@ function card([design, name, text], chosen, onChoose) {
   const seen = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) {
       seen.disconnect();
+      // Draw one short sample. Otherwise a stopped WebGL canvas is blank.
       move();
-      rest(420);
+      look.setMode?.("Clean");
+      settle = setTimeout(rest, 420);
     }
   });
   seen.observe(label);

@@ -1,7 +1,4 @@
-/* The orb drops out of the screen's top edge, right below the camera, and goes
-   back up when the text is in place. The mini, see designs.css, only fades in.
-   The rest of the window is invisible. Both float over anything, so they do not
-   follow the light or dark theme. */
+/* One click-through page for the selected overlay; hidden designs occupy no space. */
 
 :root {
   /* A drop that swings past its place once. */
@@ -108,15 +105,25 @@
   white-space: normal;
 }
 
-/* ---- The mini instead of the orb -------------------------------------- */
+.island .bar {
+  flex: none;
+  opacity: 0;
+  transform: translateY(-101%);
+  transition: transform 170ms cubic-bezier(0.4, 0, 1, 1), opacity 60ms linear 110ms;
+}
 
-.island[data-design="orb"] .mini,
-.island[data-design="mini"] :is(.orb, .beam, .caption) {
-  display: none;
+.island[data-edge="bottom"] .bar {
+  transform: translateY(101%);
+}
+
+.island.here .bar {
+  opacity: 1;
+  transform: none;
+  transition: transform 200ms cubic-bezier(0, 0, 0.2, 1), opacity 40ms linear;
 }
 
 .island .mini {
-  /* Nothing blurs the windows behind this page, so less may shine through. */
+  /* Nothing blurs the windows behind this page, so less shines through. */
   --glass: linear-gradient(rgb(15 16 19 / 90%), rgb(2 2 3 / 94%));
   flex: none;
   margin-block: 7px;
@@ -124,7 +131,15 @@
   transition: opacity 120ms ease-in;
 }
 
-.here .mini {
+.island.here .mini {
   opacity: 1;
   transition: opacity 120ms ease-out;
 }
+
+.island:not([data-design="bar"]) .bar,
+.island:not([data-design="mini"]) .mini,
+.island:not([data-design="orb"]) :is(.orb, .beam, .caption) {
+  display: none;
+}
+
+.island:not(.here) .caption { opacity: 0; }

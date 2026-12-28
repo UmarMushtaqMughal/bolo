@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(escape.judge(key, false), Verdict::PassOn, "was down before");
         assert_eq!(escape.judge(0x41, true), Verdict::PassOn, "another key");
         assert_eq!(escape.judge(key, true), Verdict::Tell);
-        // The orb is gone, but the finger is still on the key.
+        // The overlay is gone, but the finger is still on the key.
         escape.wanted = false;
         assert_eq!(escape.judge(key, true), Verdict::Keep, "key repeat");
         assert_eq!(escape.judge(key, false), Verdict::Keep);

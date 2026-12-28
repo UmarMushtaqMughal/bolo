@@ -11,12 +11,14 @@
 //! ```
 
 pub mod batch;
+pub mod boost;
 pub mod cue;
 pub mod dictation;
 pub mod files;
 pub mod language;
 pub mod launcher;
 pub mod meeting;
+pub mod microphone;
 pub mod setup;
 pub mod speech;
 

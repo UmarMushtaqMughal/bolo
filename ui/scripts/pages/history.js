@@ -1,128 +1,101 @@
 import { call } from "../bridge.js";
-import { debounce, fill, h, icon, iconButton, keys, length, segmented, toast, when } from "../dom.js";
+import { button, debounce, h, icon, keys, segmented } from "../dom.js";
+import { entryList } from "../entries.js";
 import { state, watch } from "../store.js";
-import { showEntry } from "./entry.js";
 
 const PAGE = 60;
 
-export function render(container, { detail }) {
-  let search = "";
-  let kind = "";
-  let opened = false;
+/** Kept while the program runs, so that "Back" leads to the same list. */
+let search = "";
+let kind = "";
 
-  const list = h("div", { class: "entries" });
+export function render(container, { open, head }) {
+  const list = entryList({ open, from: "history" });
+  const older = button("Show older", more);
+  let offset = 0;
+  /** Only the newest request may draw. */
+  let turn = 0;
+
+  const field = h("input", {
+    type: "search",
+    placeholder: "Search everything you have said",
+    "aria-label": "Search",
+    value: search,
+    onInput: debounce((event) => {
+      search = event.target.value;
+      draw();
+    }, 160),
+  });
+
+  head({ title: "History" });
+  container.append(
+    h(
+      "div",
+      { class: "tools" },
+      h("label", { class: "search" }, icon("search", 15), field),
+      segmented(
+        "Show",
+        [
+          ["", "All"],
+          ["dictation", "Dictations"],
+          ["file", "Files"],
+          ["meeting", "Meetings"],
+        ],
+        kind,
+        (value) => {
+          kind = value;
+          draw();
+        },
+      ),
+    ),
+    list.element,
+    older,
+  );
+
+  const page = (from) => call("list_history", { search, kind: kind || null, limit: PAGE, offset: from });
 
   async function draw() {
-    const entries = await call("list_history", { search, kind: kind || null, limit: PAGE, offset: 0 });
+    const mine = (turn += 1);
+    const entries = await page(0);
+    if (mine !== turn) {
+      return;
+    }
+    offset = PAGE;
+    older.hidden = entries.length < PAGE;
+    list.clear();
+    list.add(entries);
     if (entries.length === 0) {
-      fill(
-        list,
+      list.element.append(
         h(
           "div",
           { class: "empty" },
           search || kind
             ? h("p", {}, "Nothing matches that.")
-            : h("p", {}, "Nothing here yet. Hold ", keys(state.config.hotkeys.dictate), " in any app and say something."),
+            : [h("h2", {}, "Nothing here yet"), h("p", {}, "Hold ", keys(state.config.hotkeys.dictate), " in any app and say something.")],
         ),
       );
-      return;
-    }
-    fill(list, ...entries.map(item));
-    let offset = PAGE;
-    if (entries.length === PAGE) {
-      const more = h(
-        "button",
-        {
-          type: "button",
-          class: "button",
-          onClick: async () => {
-            const next = await call("list_history", { search, kind: kind || null, limit: PAGE, offset });
-            offset += PAGE;
-            more.before(...next.map(item));
-            more.hidden = next.length < PAGE;
-          },
-        },
-        "Show older",
-      );
-      list.append(more);
     }
   }
 
-  function item(entry) {
-    const isDictation = entry.kind === "dictation";
-    return h(
-      "article",
-      { class: "entry" },
-      h(
-        "button",
-        { type: "button", class: "entry-open", onClick: () => show(entry.id) },
-        !isDictation && h("strong", { dir: "auto" }, icon(entry.kind === "meeting" ? "meetings" : "files", 16), entry.title),
-        h("span", { class: "entry-text", dir: "auto" }, entry.final_text || "(nothing was said)"),
-        h(
-          "span",
-          { class: "entry-facts" },
-          [when(entry.created_ms), isDictation ? entry.mode : length(entry.duration_ms), entry.app.replace(/\.exe$/i, "")]
-            .filter(Boolean)
-            .join(", "),
-        ),
-      ),
-      iconButton("copy", "Copy", async () => {
-        await call("copy_text", { text: entry.final_text });
-        toast("Copied");
-      }),
-    );
+  async function more() {
+    const next = await page(offset);
+    offset += PAGE;
+    older.hidden = next.length < PAGE;
+    list.add(next);
   }
 
-  function show(id) {
-    opened = true;
-    showEntry(container, id, () => {
-      opened = false;
-      frame();
-    });
+  function onKey(event) {
+    if (event.ctrlKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      field.select();
+    }
   }
 
-  function frame() {
-    const find = h("input", {
-      type: "search",
-      placeholder: "Search everything you have said",
-      "aria-label": "Search",
-      value: search,
-      onInput: debounce((event) => {
-        search = event.target.value;
-        draw();
-      }, 160),
-    });
-    fill(
-      container,
-      h("div", { class: "page-head" }, h("h1", {}, "History")),
-      h(
-        "div",
-        { class: "tools" },
-        h("label", { class: "search" }, icon("search", 17), find),
-        segmented(
-          "Show",
-          [
-            ["", "All"],
-            ["dictation", "Dictations"],
-            ["file", "Files"],
-            ["meeting", "Meetings"],
-          ],
-          kind,
-          (value) => {
-            kind = value;
-            draw();
-          },
-        ),
-      ),
-      list,
-    );
-    draw();
-  }
-
-  if (detail) {
-    show(detail);
-  } else {
-    frame();
-  }
-  return watch("history", () => !opened && draw());
+  draw();
+  window.addEventListener("keydown", onKey);
+  const stop = watch("history", draw);
+  return () => {
+    window.removeEventListener("keydown", onKey);
+    stop();
+  };
 }

@@ -6,11 +6,11 @@ same features without a window, plus diagnostics).
 ## Processes
 
 ```
-bolo                     window, tray, shortcut, orb, dictation, history
+bolo                     window, tray, shortcut, overlay, dictation, history
 ├── bolo --speech-worker     live dictation          (transcribe.cpp, GPU or CPU)
 ├── bolo --speech-worker     files and meetings      (low priority, only while needed)
 ├── llama-server             rewriting and notes     (llama.cpp, own port and key, 127.0.0.1)
-└── WebView2 / WKWebView     draws the window and the orb   (only while there is one)
+└── WebView2 / WKWebView     draws the window, the bar or the orb   (only while there is one)
 ```
 
 Speech recognition and the language model never run inside the app itself. If a model crashes or
@@ -25,7 +25,7 @@ recording never delays a sentence.
 1. The key goes down. After 160 ms it counts as *held*; a tap or a key combination never opens the
    microphone. If the microphone is still open from the last dictation, sound is kept from the very
    first moment.
-2. The orb or the mini appears at the top of the screen. Audio goes to the speech worker every
+2. The bar, the orb or the mini appears at the top of the screen. Audio goes to the speech worker every
    100 ms, where a small voice detector marks speech.
 3. In every pause the worker transcribes ahead ("draft"). If nothing more is said, the draft is
    already the answer when the key is released. Long speech is finalised at pauses on the way.
@@ -36,6 +36,21 @@ recording never delays a sentence.
 7. The result is stored in SQLite.
 
 One thread owns the state of a dictation and reacts to messages, so there are no locks to get wrong.
+
+### Quiet inputs and meetings
+
+`bolo-audio::boost` tracks the louder syllables of speech above a rolling noise floor. It targets
+−20 dBFS, leaves normally levelled speech alone, limits software gain to 30 dB and rounds off
+peaks. A short buffer lets the first dictation use the measured gain too. The optional Windows
+endpoint adjustment in `bolo-runtime::boost` is separate: it never unmutes an input, applies only
+to dictation, and remembers the previous setting for restoration. The microphone test and
+meeting recorder use software gain only.
+
+The meeting recorder stores separate WAV tracks and, beside them, a small `about.json` with the
+title and marks. Completion writes the segments and marks into SQLite. Live waveforms reflect
+levels; the final speaker strip is calculated from transcript times. For playback, the main
+window requests byte ranges from a local `recording:` protocol addressed by history ID. It mixes
+the two tracks on demand rather than creating another large audio file. No web server is needed.
 
 ## Not making things up
 
@@ -116,12 +131,10 @@ any static web server to work on it with sample data; see the first lines of
 - **Programs that run as administrator.** Windows hides every key from Bolo while one of them is in
   front, so holding the key would silently do nothing. Bolo notices such a program, says so once, and
   offers to restart itself as administrator.
-- **The glass.** Windows replaces its own blur with a flat colour whenever it likes. Bolo paints the
-  glass from a tiny copy of the wallpaper instead, toned so that text always stays readable.
 - **The mini is drawn without a browser.** As a page, seven moving bars took half a processor core
   and kept a browser engine with 270 MB in memory all day. On Windows Bolo now calculates the picture
   itself (`crates/bolo-app/src/mini`), which takes 2 % of a core, in a window that exists only while
-  there is something to see. Windows photographs such a window together with the screen, so the glass
-  takes its colours from the left and right of the oval and bridges the gap.
+  there is something to see. Optional clear glass samples colours beside the mini. The main window and bar do not sample the screen.
 - **A closed window is let go.** After a minute Bolo gives up its page and with it the browser engine.
-  Opening it again takes about a second. The orb is a page too: whoever chooses it keeps the engine.
+  Opening it again takes about a second. The bar and the orb are pages too: whoever chooses one of
+  them keeps the engine.

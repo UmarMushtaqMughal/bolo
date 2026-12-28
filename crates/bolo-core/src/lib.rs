@@ -20,6 +20,7 @@ pub mod paths;
 pub mod prompt;
 mod repair;
 pub mod rewrite;
+pub mod talk;
 #[cfg(test)]
 mod testing;
 pub mod update;

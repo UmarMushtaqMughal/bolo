@@ -78,12 +78,14 @@ pub fn finish(
         let messages = prompt::rewrite(mode, vocabulary, settings.strict, &speech, context);
         model.complete(&messages, limit, lane, timeout)
     };
-    let judge = |reply: &Completion| -> Result<String, String> {
+    // `asked` is the mode as the model was shown it, with or without examples.
+    let judge = |asked: &Mode, reply: &Completion| -> Result<String, String> {
         if reply.truncated {
             return Err("the reply was cut short".into());
         }
         let context = context.unwrap_or_default();
-        let copied = guard::copied_from_examples(&mode.examples, &format!("{speech} {context}"), &reply.text);
+        let copied =
+            guard::copied_from_examples(&asked.examples, &format!("{speech} {context}"), &reply.text);
         if settings.strict && mode.kind == ModeKind::Rewrite && !copied.is_empty() {
             return Err(format!(
                 "the rewrite contains words from an example: {}",
@@ -109,7 +111,7 @@ pub fn finish(
             return outcome;
         }
     };
-    let mut verdict = judge(&reply);
+    let mut verdict = judge(mode, &reply);
     if verdict.is_err() && !mode.examples.is_empty() {
         // Without the examples the answer is a different one. The other lane
         // keeps the usual prompt cached for the next dictation.
@@ -120,7 +122,7 @@ pub fn finish(
         let left = timeout.saturating_sub(reply.elapsed);
         if let Ok(second) = ask(&without_examples, Lane::Background, left) {
             reply.elapsed += second.elapsed;
-            verdict = judge(&second).or(verdict);
+            verdict = judge(&without_examples, &second).or(verdict);
         }
     }
 
@@ -221,6 +223,25 @@ mod tests {
         let email = run(modes::EMAIL, spoken, written);
         assert_eq!(email.text, spoken);
         assert!(email.notice.unwrap().contains("translated"));
+    }
+
+    #[test]
+    fn a_second_answer_cannot_have_copied_what_it_was_not_shown() {
+        let mut mode = mode(modes::ENGLISH);
+        mode.examples = vec![crate::modes::Example::new(
+            "find the blue ladder",
+            "Find the blue ladder.",
+        )];
+        let model = model_saying("Find the report.");
+        let outcome = finish(
+            "report dhoondo zara",
+            None,
+            &mode,
+            &Vocabulary::default(),
+            &LlmConfig::default(),
+            Ok(&model),
+        );
+        assert_eq!(outcome.text, "Find the report.", "{:?}", outcome.notice);
     }
 
     #[test]

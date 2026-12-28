@@ -1,11 +1,14 @@
 // Sample data for working on the interface in an ordinary browser. Serve this
-// folder and open index.html. ?page=history opens a page, ?scene=setup shows the
-// first start, ?scene=recording a dictation, ?scene=trouble a program where the
-// key does nothing and a full graphics card, ?theme=light or dark the colours.
-// overlay.html is what drops from the top of the screen, with ?design=mini the
-// small one, and with ?scene=recording or failed something to show.
-// update.html asks about a new version, with ?scene=stuck that cannot be
-// installed. The program itself never loads this file.
+// folder and open index.html. ?page=meetings opens a page, with &entry=98 one
+// meeting and with ?page=settings&section=microphone a part of the settings.
+// ?scene=setup shows the first start, ?scene=recording a dictation, ?scene=quiet
+// one with a quiet microphone, ?scene=meeting a meeting, ?scene=empty Bolo before
+// anything was said, ?scene=trouble a program where the key does nothing and a
+// full graphics card, ?theme=light or dark the colours. overlay.html is what
+// shows above other windows, with ?design=mini the small one, and with
+// ?scene=recording, quiet or failed something to show. update.html asks about a
+// new version, with ?scene=stuck that cannot be installed. The program itself
+// never loads this file.
 
 import { loudness } from "./voice.js";
 
@@ -29,9 +32,16 @@ const mode = (id, name, description, kind, prompt = "", more = {}) => ({
 });
 
 const config = {
-  version: 3,
+  version: 4,
   hotkeys: { dictate: "RightCtrl", behavior: "hold", next_mode: "Ctrl+Shift+M", paste_last: "" },
-  audio: { microphone: null, max_seconds: 600, auto_stop_silence_ms: 0, sounds: true },
+  audio: {
+    microphone: null,
+    boost: true,
+    raise_input_volume: false,
+    max_seconds: 600,
+    auto_stop_silence_ms: 0,
+    sounds: true,
+  },
   speech: {
     model: "",
     language: "auto",
@@ -57,10 +67,10 @@ const config = {
   network: { allow_lan: false },
   output: { method: "paste", restore_clipboard: true, restore_delay_ms: 350, trailing_space: true, apps: [] },
   history: { enabled: true, keep_days: 0, keep_audio: false },
-  meetings: { capture_system_audio: true, detect_speakers: false, summarize: true, my_name: "", notes_prompt: "", keep_audio: true },
+  meetings: { capture_system_audio: true, detect_speakers: true, summarize: true, my_name: "", notes_prompt: "", keep_audio: true },
   interface: {
     theme: options.get("theme") ?? "system",
-    overlay_design: options.get("design") ?? "orb",
+    overlay_design: options.get("design") ?? "bar",
     overlay: options.get("edge") ?? "top",
     live_preview: true,
     glass: true,
@@ -97,6 +107,13 @@ const config = {
     mode("commit", "Commit / PR note", "A git commit message or pull request note in English.", "rewrite", "You write a git commit message."),
     mode("markdown", "Markdown", "Headings, lists and code formatting from spoken notes.", "rewrite", "You format dictated notes as clean Markdown."),
     mode("english", "To English", "Speak Urdu, get natural English.", "rewrite", "You translate dictated Roman Urdu into natural English."),
+    mode(
+      "agent",
+      "Agent prompt",
+      "A clear task for a coding agent such as Claude Code, Codex or Cursor.",
+      "rewrite",
+      "You turn a dictated idea into a prompt for a coding agent.",
+    ),
     mode("edit", "Edit selection", "Select text, then say how to change it.", "rewrite", "You edit the text given as context.", {
       context: "selection",
     }),
@@ -109,6 +126,12 @@ const config = {
     ],
   },
 };
+
+const originals = structuredClone(config.modes);
+if (options.has("changed")) {
+  // As if somebody had pressed the wrong button.
+  Object.assign(config.modes[0], { kind: "fix", prompt: "You tidy dictated text. Keep the wording and the language." });
+}
 
 const isNew = scene === "setup";
 const ENGINES = { speech: 19e6, language: 31e6, speakers: 0 };
@@ -137,23 +160,112 @@ const models = [
   model("whisper-turbo", "speech", "Whisper Large v3 Turbo", "OpenAI's general model for 100 languages. Writes Urdu in Urdu script.", "100 languages", "MIT", 619_628_096, 900, { takes_language: true }),
   model("parakeet-v3", "speech", "Parakeet TDT 0.6B v3", "NVIDIA's fast model for English and other European languages. No Urdu.", "English and 24 European languages", "CC BY 4.0", 485_425_504, 700),
   model("hinglish-swift", "speech", "Hinglish Swift", "A tiny Roman Hindi/Urdu model for old computers. Quick, but makes more mistakes.", "Roman Hindi/Urdu, English", "Apache 2.0", 84_961_984, 250),
-  model("speakers", "speakers", "Speaker detection", "Tells the people in a meeting apart. Optional.", "", "OpenMDW 1.1", 108_664_384, 400),
+  model("speakers", "speakers", "Speaker detection", "Tells the people in a meeting apart. Optional.", "", "OpenMDW 1.1", 108_664_384, 400, { installed: !isNew }),
   model("qwen3.5-2b", "language", "Qwen3.5 2B", "Fixes punctuation, casing and slips, and rewrites for email or chat. Light and reliable.", "", "Apache 2.0", 1_280_835_840, 1800, { installed: !isNew, recommended: true }),
   model("qwen3.5-0.8b", "language", "Qwen3.5 0.8B", "For computers with little memory. Good punctuation, but more of its rewrites are rejected.", "", "Apache 2.0", 532_517_120, 900),
   model("qwen3.5-4b", "language", "Qwen3.5 4B", "Better at translation and meeting notes. Needs a GPU with 6 GB or some patience.", "", "Apache 2.0", 2_740_937_888, 3400),
 ];
 
 const RELEASE = {
-  version: "0.2.0",
+  version: "0.4.0",
   notes:
-    "**Bolo keeps itself up to date, comes as a Windows package, and lets you choose its models.**\n\n- New versions: once a day Bolo asks GitHub whether there is one, gets it ready and shows you what is new. You choose: install it now, later, or skip that version. *Settings → Updates* switches this off.\n- First start: choose the speech model, the language model (or none) and speaker detection yourself. Those that suit your computer are selected already. You can dictate as soon as the speech model is there, while the rest is still on its way.\n- There is an MSIX installer. Bolo is then a normal Windows app that Windows installs, updates and removes completely.\n- Closing the window leaves Bolo next to the clock, and the first time it says so. *Quit Bolo* in the menu of its icon ends it. With *Start with Windows* it waits there without opening a window.\n- Whisper Large v3 Turbo finds out by itself which language you speak, or you name it in the settings. Before, it took everything for Urdu.",
+    "**A quieter workspace for dictation and meetings.**\n\n- Quiet microphone? Bolo can boost your voice without changing your Windows input volume. Compare the levels under *Settings → Microphone*.\n- See both sides of a meeting as it happens. Mark a moment, find it in the transcript, and play it back. Follow up from the *Action items* tab.\n- Choose *Agent prompt* to turn a spoken request into instructions for a coding agent. It uses the language model you already have.\n- A slim *Bar* shows your voice, the mode, the time and your words. New installations start with it; if you used the orb or the mini, you keep it. Choose under *Settings → General → Design*.",
   published: "2026-12-28T09:12:00Z",
-  page: "https://github.com/therajpoots/bolo/releases/tag/v0.2.0",
+  page: "https://github.com/therajpoots/bolo/releases/tag/v0.4.0",
   bytes: 11_600_000,
 };
 let update = location.pathname.includes("update")
   ? { supported: true, state: "ready", release: RELEASE, looked_ms: Date.now() }
   : { supported: true, state: "idle", release: null, looked_ms: Date.now() - 5 * HOUR };
+
+/** The same numbers every time. */
+function dice(seed) {
+  let value = seed;
+  return () => {
+    value = (value * 16_807) % 2_147_483_647;
+    return value / 2_147_483_647;
+  };
+}
+
+// ---- A meeting ---------------------------------------------------------------
+
+const SAID = [
+  ["Bilal", "Theek hai, sab log aa gaye hain, to pehle release ki baat kar lete hain."],
+  ["Me", "Backend is ready. Sirf payment ka testing reh gaya hai, wo staging pe hona hai."],
+  ["Bilal", "Main kal tak staging pe test kar loon ga. Sandbox ki keys mil gayi hain."],
+  ["Sara", "Ek masla hai. Login page pe slow network mein spinner atak jata hai."],
+  ["Sara", "Retry ka timeout five seconds hai, wo kam hai. Mera khayal hai ten kar dein."],
+  ["Me", "Haan, ten seconds theek hai. Main aaj hi change kar deta hoon."],
+  ["Bilal", "Is ke ilawa koi blocker?"],
+  ["Sara", "Nahi, design final hai. Sirf empty state ka text reh gaya hai."],
+  ["Me", "Text main likh doon ga, short rakhna hai."],
+  ["Bilal", "Achha. Release kab karein? Client ne Thursday bola tha, lekin Friday bhi chal sakta hai."],
+  ["Me", "Thursday evening ko karte hain. Friday ko kuch toot gaya to weekend kharab ho ga."],
+  ["Sara", "Agreed. Thursday evening."],
+  ["Bilal", "To decision ye hai ke Thursday evening ko release. Release note kaun likhe ga?"],
+  ["Sara", "Main likh deti hoon, Wednesday tak bhej doon gi."],
+  ["Bilal", "Support team ko bhi batana hai. Un ko training chahiye ya sirf ek document kaafi hai?"],
+  ["Me", "Ye abhi clear nahi. Un ke lead se poochna pare ga."],
+  ["Bilal", "Theek hai, isko open rakhte hain. Analytics ka kya hua?"],
+  ["Sara", "Events lag gaye hain. Dashboard mein sirf checkout wala funnel missing hai."],
+  ["Me", "Funnel release ke baad bhi ho sakta hai. Is mein risk nahi lena chahiye."],
+  ["Bilal", "Sahi hai, funnel release ke baad."],
+  ["Sara", "Aur dark mode mein ek button ka contrast kam tha, wo maine theek kar diya hai."],
+  ["Bilal", "Zabardast. Koi aur baat?"],
+  ["Me", "Bas, on-call kaun hai Thursday ko?"],
+  ["Bilal", "Main hoon. Phone on rahe ga."],
+  ["Sara", "Shukriya, Thursday ko milte hain."],
+];
+
+const roll = dice(7);
+let clockMs = 1800;
+const segments = SAID.map(([speaker, text]) => {
+  const start_ms = Math.round(clockMs);
+  const end_ms = Math.round(start_ms + 900 + text.length * (62 + roll() * 26));
+  clockMs = end_ms + 250 + roll() ** 3 * 4200;
+  return { speaker, text, start_ms, end_ms };
+});
+const MEETING_MS = Math.round(clockMs + 900);
+
+/** Loudness as Bolo measures it in the two recordings. */
+function loudnessOf(isMine) {
+  const count = 1200;
+  return Array.from({ length: count }, (_, index) => {
+    const at = (index / count) * MEETING_MS;
+    const speaks = segments.some((said) => (said.speaker === "Me") === isMine && at >= said.start_ms && at <= said.end_ms);
+    return Math.round(speaks ? 60 + 180 * roll() ** 0.7 : 3 * roll());
+  });
+}
+const recordingLoudness = { microphone: loudnessOf(true), system: loudnessOf(false) };
+
+/** Who speaks in a meeting that is only seen in the list. */
+function stripOf(voices, seed) {
+  const next = dice(seed);
+  let voice = 1;
+  return Array.from({ length: 120 }, () => {
+    if (next() < 0.28) {
+      voice = Math.floor(next() * (voices + 1));
+    }
+    return voice;
+  });
+}
+
+const NOTES = `## Summary
+The team agreed to release on Thursday evening. The backend is ready and the design is final; payments still need a test on staging. The login page gets a longer retry timeout, because its spinner hangs on slow networks.
+
+## Decisions
+- Release on Thursday evening, not on Friday
+- Raise the retry timeout of the login page from 5 to 10 seconds
+- The checkout funnel in the analytics waits until after the release
+
+## Action items
+- [ ] **Bilal**: Test payments on staging (tomorrow)
+- [x] **Ayesha**: Raise the retry timeout to 10 seconds (today)
+- [ ] **Ayesha**: Write the text of the empty state
+- [ ] **Sara**: Write the release note (Wednesday)
+
+## Open questions
+- Does the support team need training, or is a document enough?`;
 
 let entries = [
   {
@@ -166,6 +278,19 @@ let entries = [
     duration_ms: 7400,
     speech_ms: 780,
     rewrite_ms: 1040,
+  },
+  {
+    kind: "dictation",
+    created_ms: Date.now() - 11 * MINUTE,
+    mode: "Agent prompt",
+    app: "WindowsTerminal.exe",
+    raw_text:
+      "login page pe slow network mein spinner atak jata hai retry ka timeout 5 second se 10 second kar do aur api ko mat chherna",
+    final_text:
+      "Fix the login page spinner that hangs on slow networks.\n\n## Requirements\n- Raise the retry timeout from 5 to 10 seconds\n\n## Constraints\n- Do not change the API",
+    duration_ms: 9800,
+    speech_ms: 930,
+    rewrite_ms: 1720,
   },
   {
     kind: "dictation",
@@ -182,15 +307,9 @@ let entries = [
     kind: "meeting",
     created_ms: Date.now() - 3 * HOUR,
     title: "Weekly sync",
-    mode: "",
-    app: "",
-    raw_text: "",
-    final_text: "Theek hai, to pehle release ki baat kar lete hain. Backend is ready, sirf payment ka testing reh gaya hai.",
-    notes:
-      "## Summary\nThe team agreed to release on Thursday. Payments still need a full test on staging.\n\n## Decisions\n- Release on Thursday evening\n\n## Action items\n- [ ] **Bilal**: Test payments on staging (Wednesday)\n- [ ] **Ayesha**: Write the release note\n\n## Open questions\n- Does the support team need training first?",
-    duration_ms: 31 * MINUTE,
-    speech_ms: 0,
-    rewrite_ms: 0,
+    final_text: segments.map(({ text }) => text).join(" "),
+    notes: NOTES,
+    duration_ms: MEETING_MS,
   },
   {
     kind: "dictation",
@@ -204,40 +323,85 @@ let entries = [
     rewrite_ms: 1210,
   },
   {
+    kind: "dictation",
+    created_ms: Date.now() - 27 * HOUR,
+    mode: "Slack / chat",
+    app: "slack.exe",
+    raw_text: "yaar um chai wala abhi tak nahi aaya main neeche ja ke dekhta hoon",
+    final_text: "Yaar, chai wala abhi tak nahi aaya. Main neeche ja ke dekhta hoon.",
+    duration_ms: 4200,
+    speech_ms: 610,
+    rewrite_ms: 820,
+  },
+  {
+    kind: "meeting",
+    created_ms: Date.now() - 30 * HOUR,
+    title: "Client call, booking app",
+    final_text: "Un ko do cheezein chahiye, pehli ye ke booking cancel ho sake.",
+    notes: "## Summary\nThe client wants cancellations and a waiting list.\n\n## Decisions\nNone recorded\n\n## Action items\n- [ ] **Bilal**: Send an estimate (Friday)\n- [ ] **Ayesha**: Draw the waiting list\n\n## Open questions\nNone recorded",
+    duration_ms: 42 * MINUTE,
+  },
+  {
     kind: "file",
     created_ms: Date.now() - 50 * HOUR,
     title: "interview-01.m4a",
-    mode: "",
-    app: "",
-    raw_text: "",
     final_text: "Aap ne ye kaam kab shuru kiya tha? Main ne do hazaar unnees mein shuru kiya, pehle sirf ek dukaan thi.",
     duration_ms: 18 * MINUTE,
-    speech_ms: 0,
-    rewrite_ms: 0,
   },
-].map((entry, index) => ({ id: 100 - index, title: "", notes: "", notice: "", source: "", model: "Roman Urdu Turbo", ...entry }));
+  {
+    kind: "meeting",
+    created_ms: Date.now() - 98 * HOUR,
+    title: "Interview, frontend role",
+    final_text: "Apne baare mein thora batayen.",
+    notes: "## Summary\nA first interview about earlier projects.\n\n## Decisions\n- Invite to a second round\n\n## Action items\n- [x] **Ayesha**: Send the task\n\n## Open questions\nNone recorded",
+    duration_ms: 35 * MINUTE,
+  },
+].map((entry, index) => ({
+  id: 101 - index,
+  title: "",
+  mode: "",
+  app: "",
+  raw_text: "",
+  notes: "",
+  notice: "",
+  source: "",
+  model: "Roman Urdu Turbo",
+  speech_ms: 0,
+  rewrite_ms: 0,
+  ...entry,
+}));
 
-if (isNew) {
+const overviews = {
+  98: {
+    voices: ["Me", "Bilal", "Sara"],
+    strip: Array.from({ length: 120 }, (_, index) => {
+      const at = ((index + 0.5) / 120) * MEETING_MS;
+      const said = segments.find(({ start_ms, end_ms }) => at >= start_ms && at <= end_ms);
+      return said ? ["Me", "Bilal", "Sara"].indexOf(said.speaker) + 1 : 0;
+    }),
+  },
+  95: { voices: ["Me", "Speaker 1", "Speaker 2", "Speaker 3"], strip: stripOf(4, 11) },
+  93: { voices: ["Me", "Speaker 1"], strip: stripOf(2, 23) },
+};
+
+if (isNew || scene === "empty") {
   entries = [];
 }
 
-const segments = [
-  ["Bilal", "Theek hai, to pehle release ki baat kar lete hain.", 0],
-  ["Me", "Backend is ready, sirf payment ka testing reh gaya hai.", 4200],
-  ["Bilal", "Main kal tak staging pe test kar loon ga.", 9100],
-  ["Me", "Phir Thursday evening ko release karte hain. Ayesha, release note aap likh dein.", 13_400],
-].map(([speaker, text, start_ms]) => ({ speaker, text, start_ms, end_ms: start_ms + 3800 }));
-
 const jobs = [
   { id: 1, name: "lecture-04.mp4", path: "D:\\Recordings\\lecture-04.mp4", state: "running", progress: 0.42, message: "Transcribing", entry_id: null },
-  { id: 2, name: "voice-note.ogg", path: "D:\\Recordings\\voice-note.ogg", state: "done", progress: 1, message: "Shaam ko milte hain, main office se nikal raha hoon.", entry_id: 96 },
+  { id: 2, name: "voice-note.ogg", path: "D:\\Recordings\\voice-note.ogg", state: "done", progress: 1, message: "Shaam ko milte hain, main office se nikal raha hoon.", entry_id: 94 },
   { id: 3, name: "scan.pdf", path: "D:\\Recordings\\scan.pdf", state: "failed", progress: 0, message: "This file contains no audio.", entry_id: null },
 ];
 
+const WORK = { state: "working", title: "Standup", step: "Transcribing the others", share: 0.4 };
 const MEETINGS = {
-  meeting: { recording: { notice: null }, work: { state: "working", step: "Writing notes", share: 0.6 } },
+  meeting: { recording: { id: 123, title: "Weekly sync", microphone: true, system: true, notice: null, marks: [118_000] }, work: { state: "idle" } },
+  work: { recording: null, work: WORK },
   done: { recording: null, work: { state: "done", entry_id: 98, notice: null } },
 };
+let meeting = MEETINGS[scene] ?? { recording: null, work: { state: "idle" } };
+let meetingBegun = Date.now() - 754_000;
 
 const snapshot = () => ({
   version: options.get("version") ?? "(preview)",
@@ -264,8 +428,8 @@ const snapshot = () => ({
   language: isNew
     ? { state: "not_installed", model: "", device: "", message: null }
     : { state: "ready", model: "Qwen3.5 2B", device: "NVIDIA T1200 Laptop GPU", message: null },
-  jobs: isNew ? [] : jobs,
-  meeting: MEETINGS[scene] ?? { recording: null, work: { state: "idle" } },
+  jobs: isNew || scene === "empty" ? [] : jobs,
+  meeting,
   models,
   permissions: [
     { id: "microphone", name: "Microphone access", state: "granted", explanation: "Desktop apps may use the microphone.", action: "Open settings" },
@@ -273,7 +437,7 @@ const snapshot = () => ({
   ],
   problems: [],
   out_of_reach: scene === "trouble" ? "Taskmgr" : null,
-  data_folder: "D:\\Bolo\\data",
+  data_folder: "C:\\Users\\Ayesha\\AppData\\Local\\Bolo",
   account_name: "Ayesha",
   recommendation: { speech_model: "roman-urdu-turbo", language_model: "qwen3.5-2b", reason: "" },
   update,
@@ -296,6 +460,8 @@ const stage = (name, message = "", mode = "Clean") =>
   emit("dictation", { type: "stage", stage: name, mode, message, hands_free: false });
 
 let recording = null;
+/** Decibels that are added to a quiet microphone. */
+const boost = scene === "quiet" ? 17 : 0;
 
 function record() {
   const words = "yaar um deployment abhi fail ho gayi hai logs mein timeout aa raha hai main dekh raha hoon".split(" ");
@@ -304,7 +470,7 @@ function record() {
   stage("recording");
   recording = setInterval(() => {
     time += 0.05;
-    emit("dictation", { type: "level", level: loudness(time), seconds: time });
+    emit("dictation", { type: "level", level: loudness(time), seconds: time, boost });
     const heard = words.slice(0, Math.floor(time * 2.4)).join(" ");
     if (heard) {
       emit("dictation", { type: "preview", text: heard });
@@ -321,7 +487,12 @@ async function finish() {
   await pause(900);
   const entry = {
     ...entries[0],
-    id: entries[0].id + 1,
+    id: (entries[0]?.id ?? 100) + 1,
+    kind: "dictation",
+    mode: config.modes.find((mode) => mode.id === config.active_mode)?.name,
+    speech_ms: 700,
+    rewrite_ms: 900,
+    duration_ms: 4200,
     created_ms: Date.now(),
     app: "slack.exe",
     raw_text: "yaar um deployment abhi fail ho gayi hai logs mein timeout aa raha hai main dekh raha hoon",
@@ -333,6 +504,27 @@ async function finish() {
   await pause(420);
   emit("leave");
 }
+
+function setMeeting(change) {
+  meeting = { ...meeting, ...change };
+  emit("meeting", meeting);
+}
+
+/** The first side of the meeting speaks for a while, then the other. */
+function levels(seconds) {
+  const isMine = Math.sin(seconds / 5.3) + Math.sin(seconds / 2.9) > 0.35;
+  const quiet = 0.02 * Math.random();
+  return {
+    seconds,
+    microphone: isMine ? loudness(seconds) : quiet,
+    system: isMine ? quiet : loudness(seconds + 0.7),
+    boost: 12,
+  };
+}
+
+setInterval(() => meeting.recording && emit("meeting-level", levels((Date.now() - meetingBegun) / 1000)), 100);
+
+let microphoneTest = null;
 
 const commands = {
   snapshot,
@@ -350,21 +542,87 @@ const commands = {
       .slice(offset, offset + limit),
   open_entry({ id }) {
     const entry = entries.find((candidate) => candidate.id === id);
-    return { entry, segments: entry.kind === "dictation" ? [] : segments };
+    const hasWords = entry.kind !== "dictation" && !options.has("bare");
+    return {
+      entry,
+      segments: hasWords ? segments : [],
+      marks: entry.kind === "meeting" ? [66_000, segments[12].start_ms] : [],
+      recording: entry.kind === "meeting",
+    };
   },
+  delete_entry({ id }) {
+    entries = entries.filter((entry) => entry.id !== id);
+  },
+  rename_entry({ id, title }) {
+    entries.find((entry) => entry.id === id).title = title;
+  },
+  save_notes({ id, notes }) {
+    entries.find((entry) => entry.id === id).notes = notes;
+  },
+  rename_speaker({ id, from, to }) {
+    segments.filter(({ speaker }) => speaker === from).forEach((segment) => (segment.speaker = to));
+    const entry = entries.find((candidate) => candidate.id === id);
+    entry.notes = entry.notes.replaceAll(from, to);
+  },
+  rewrite_notes: () => pause(1500),
+  recording_loudness: ({ id }) => (entries.find((entry) => entry.id === id).kind === "meeting" ? recordingLoudness : null),
+  meeting_overviews: () => overviews,
+  start_meeting({ title }) {
+    meetingBegun = Date.now();
+    setMeeting({ recording: { id: 124, title, microphone: true, system: config.meetings.capture_system_audio, notice: null, marks: [] } });
+  },
+  set_meeting_title({ title }) {
+    meeting.recording.title = title;
+  },
+  mark_meeting() {
+    const at = Date.now() - meetingBegun;
+    meeting.recording.marks.push(at);
+    return at;
+  },
+  meeting_so_far: () =>
+    Array.from({ length: Math.floor((Date.now() - meetingBegun) / 1000) }, (_, second) => {
+      const { microphone, system } = levels(second);
+      return [microphone, system];
+    }),
+  async stop_meeting() {
+    const { title } = meeting.recording;
+    setMeeting({ recording: null, work: { ...WORK, title, step: "Telling speakers apart", share: 0 } });
+    for (const step of ["Telling speakers apart", "Transcribing your side", "Transcribing the others", "Writing notes"]) {
+      for (let share = 0; share < 1; share += 0.12) {
+        setMeeting({ work: { ...WORK, title, step, share } });
+        await pause(90);
+      }
+    }
+    setMeeting({ work: { state: "done", entry_id: 98, notice: null } });
+  },
+  microphone_status: () => ({ name: "Microphone Array (Realtek)", volume: 0.34, muted: false }),
+  start_microphone_test() {
+    let time = 0;
+    microphoneTest = setInterval(() => {
+      time += 0.09;
+      const voice = time < 1 ? -64 : -46 + 9 * loudness(time);
+      const gain = time < 1 ? 0 : 20 * Math.min(1, (time - 1) / 0.5);
+      emit("microphone-test", {
+        before_db: voice,
+        after_db: voice + (config.audio.boost ? gain : 0),
+        boost_db: gain,
+        heard: time > 1.2,
+      });
+    }, 90);
+  },
+  stop_microphone_test: () => clearInterval(microphoneTest),
   statistics: () => ({ dictations: isNew ? 0 : 214, words: 5120, spoken_ms: 41 * MINUTE, median_wait_ms: 1700 }),
   microphones: () => [{ id: "array", name: "Microphone Array (Realtek)", is_default: true }],
   permissions: () => snapshot().permissions,
-  backdrop: () => ({ native: true, picture: null, placement: null }),
   network_report: () => ({ known: true, enforced: true, processes: 9, local: 3, outside: [], errands: [] }),
   unfinished_meetings: () => [],
-  default_mode: ({ id }) => config.modes.find((candidate) => candidate.id === id) ?? null,
+  default_mode: ({ id }) => originals.find((candidate) => candidate.id === id) ?? null,
   check_shortcut: ({ text }) => text,
   ollama_models: () => ["qwen3.5:2b", "gemma3:4b"],
-  export_entry: ({ id, format }) => `D:\\Bolo\\data\\exports\\transcript ${id}.${format}`,
+  export_entry: ({ id, format }) => `C:\\Users\\Ayesha\\AppData\\Local\\Bolo\\exports\\transcript ${id}.${format}`,
   async try_mode({ text }) {
     await pause(900);
-    return { text: `${text[0].toUpperCase()}${text.slice(1)}.`, notice: "", rewrite_ms: 900 };
+    return { text: `${text[0].toUpperCase()}${text.slice(1)}.`, notice: null, rewrite_ms: 900 };
   },
   async install_models({ ids }) {
     const wanted = ids.map((id) => models.find((candidate) => candidate.id === id));
@@ -420,25 +678,44 @@ export async function call(command, parameters) {
   return structuredClone(await commands[command]?.(parameters));
 }
 
-// Something for the glass to blur: a soft wallpaper behind the page.
-const dark =
-  config.interface.theme === "dark" ||
-  (config.interface.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-document.documentElement.style.background = location.pathname.includes("overlay") ? "" : dark
-  ? "radial-gradient(90% 120% at 12% 0%, #1c3a41, transparent), radial-gradient(80% 100% at 95% 30%, #2b2740, transparent), #101b1e"
-  : "radial-gradient(90% 120% at 12% 0%, #dcebee, transparent), radial-gradient(80% 100% at 95% 30%, #efe6dc, transparent), #dfe8e6";
+/** Three tones that sound like nobody in particular, as long as the meeting. */
+export function recordingAddress() {
+  const rate = 8000;
+  const samples = Math.round((MEETING_MS / 1000) * rate);
+  const file = new Uint8Array(44 + samples);
+  const view = new DataView(file.buffer);
+  const word = (at, letters) => [...letters].forEach((letter, index) => (file[at + index] = letter.charCodeAt(0)));
+  word(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  word(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  word(36, "data");
+  view.setUint32(40, samples, true);
+  file.fill(128, 44);
+  const tones = { Me: 220, Bilal: 165, Sara: 277 };
+  for (const { speaker, start_ms, end_ms } of segments) {
+    const tone = tones[speaker] ?? 196;
+    for (let index = Math.round((start_ms / 1000) * rate); index < (end_ms / 1000) * rate; index += 1) {
+      const swell = 0.5 + 0.5 * Math.sin((index / rate) * 26);
+      file[44 + index] = 128 + 14 * swell * Math.sin((2 * Math.PI * tone * index) / rate);
+    }
+  }
+  return URL.createObjectURL(new Blob([file], { type: "audio/wav" }));
+}
 
 setTimeout(() => {
-  if (scene === "recording") {
+  if (scene === "recording" || scene === "quiet") {
     record();
-    setTimeout(finish, 6000);
+    if (!options.has("hold")) {
+      setTimeout(finish, 6000);
+    }
   } else if (scene === "failed") {
     stage("failed", "The microphone sends no sound at all. Check its mute key, or choose another one in Settings.");
-  } else if (scene === "meeting") {
-    let seconds = 754;
-    setInterval(() => {
-      seconds += 0.1;
-      emit("meeting-level", { microphone: loudness(seconds), system: loudness(seconds + 0.7), seconds });
-    }, 100);
   }
 }, 200);

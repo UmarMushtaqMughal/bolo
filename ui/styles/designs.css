@@ -1,7 +1,130 @@
-/* The two designs of what shows that Bolo listens: the orb and the mini. They
+/* The designs used while dictating: Bar, Orb and Mini. They
    appear in the overlay and as pictures in the settings, and float over
    anything, so they do not follow the light or dark theme. On Windows the mini
-   above other windows is drawn by mini/look.rs, which has the same measures. */
+   above other windows is drawn by mini/look.rs, which has the same measures and
+   colours. Only the bars of the mini have a colour: dark green while somebody
+   speaks, dark blue while the words are written, red when something went wrong. */
+
+.bar,
+.mini {
+  --live: #ffb22c;
+  --alert: #ff6b57;
+  --ink: #e9edeb;
+  --ink-2: #a4aeaa;
+  --ink-3: #7d8884;
+  --line-strong: #3d4542;
+  color-scheme: dark;
+  color: var(--ink);
+}
+
+/* ---- The bar: it hangs from the edge of the screen ----------------------- */
+
+.bar {
+  width: 380px;
+  border: 1px solid rgb(255 255 255 / 15%);
+  border-top: 0;
+  border-radius: 0 0 11px 11px;
+  background: #141716;
+  box-shadow: 0 6px 20px -4px rgb(0 0 0 / 50%);
+}
+
+.bar[data-edge="bottom"] {
+  border-top: 1px solid rgb(255 255 255 / 15%);
+  border-bottom: 0;
+  border-radius: 11px 11px 0 0;
+}
+
+.bar-line {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 38px;
+  padding: 0 14px;
+}
+
+.bar-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live);
+  transform: scale(calc(1 + var(--level, 0) * 0.35));
+}
+
+.bar[data-state="working"] .bar-dot,
+.bar[data-state="idle"] .bar-dot {
+  background: var(--ink-3);
+}
+
+.bar[data-state="done"] .bar-dot {
+  background: #54c0ab;
+}
+
+.bar[data-state="problem"] .bar-dot {
+  background: var(--alert);
+}
+
+.bar canvas {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+.bar-facts {
+  flex: none;
+  color: var(--ink-2);
+  font: 500 12px/1 var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bar-facts > :not(:empty) + :not(:empty) {
+  margin-inline-start: 9px;
+}
+
+.bar-facts time {
+  display: inline-block;
+  min-width: 25px;
+  color: var(--ink);
+  text-align: end;
+}
+
+/* The newest words stay in view. */
+.bar-words {
+  display: flex;
+  justify-content: flex-end;
+  margin: -3px 14px 10px;
+  overflow: hidden;
+  font: 400 13px/1.45 var(--text);
+  white-space: nowrap;
+}
+
+.bar-words span {
+  flex: none;
+  min-width: 100%;
+}
+
+.bar-words:empty,
+.bar.told :is(canvas, .bar-facts) {
+  display: none;
+}
+
+/* A message takes the place of everything else. */
+.bar-message {
+  display: none;
+  font: 400 13px/1.45 var(--text);
+  text-wrap: pretty;
+}
+
+.bar.told .bar-message {
+  display: block;
+}
+
+.bar.told .bar-line {
+  align-items: baseline;
+  height: auto;
+  padding-block: 9px 11px;
+}
 
 /* The orb draws itself. This stands in where WebGL is not available. */
 .orb.plain {
@@ -16,6 +139,8 @@
     #0a1c1e;
   box-shadow: 0 0 calc(10px + var(--level) * 26px) rgb(99 210 188 / 60%);
 }
+
+/* ---- The mini: a small oval of dark glass ------------------------------- */
 
 .mini {
   /* Only the bars have a colour. Green while somebody speaks. */
@@ -134,4 +259,80 @@
 
 .mini.told .words {
   display: block;
+}
+
+/* ---- The choice between them ---------------------------------------------- */
+
+.designs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 14px;
+}
+
+.design {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 2px;
+}
+
+.design-screen {
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  height: 96px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  background: light-dark(#dbe3e0, #323a37);
+}
+
+.design:hover .design-screen {
+  border-color: var(--ink-3);
+}
+
+.design:has(input:checked) .design-screen {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 1px var(--teal);
+}
+
+.design:has(input:focus-visible) .design-screen {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+
+.design input:focus-visible {
+  outline: none;
+}
+
+.design-screen .orb {
+  width: 88px;
+  height: 88px;
+}
+
+.design-screen .orb.plain {
+  width: 54px;
+  height: 54px;
+  margin-block: 16px;
+}
+
+.design-screen .bar {
+  width: 82%;
+}
+
+.design-screen .mini {
+  margin-top: 9px;
+}
+
+.design-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.design-text {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-wrap: pretty;
 }

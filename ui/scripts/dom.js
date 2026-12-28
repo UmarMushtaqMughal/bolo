@@ -20,6 +20,11 @@ export function h(tag, properties, ...children) {
       element.className = value;
     } else if (name === "dataset") {
       Object.assign(element.dataset, value);
+    } else if (name === "vars") {
+      // CSS variables, which a style attribute may not set here.
+      for (const [variable, content] of Object.entries(value)) {
+        element.style.setProperty(variable, content);
+      }
     } else if (name in element && !["list", "form", "role"].includes(name)) {
       element[name] = value;
     } else {
@@ -37,23 +42,32 @@ const ICONS = {
   meetings: "M8.6 11.2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z M2.8 19c.4-3.3 2.8-5 5.8-5s5.4 1.7 5.8 5 M16 5.4a2.8 2.8 0 0 1 0 5.4 M17.3 14.2c2.2.5 3.6 2.1 3.9 4.8",
   modes: "M4 7h9 M17 7h3 M15 5v4 M4 17h3 M11 17h9 M9 15v4",
   words: "M5 4.5h11a2.5 2.5 0 0 1 2.5 2.5v12.5H7.3A2.3 2.3 0 0 1 5 17.2Z M5 17.2c0-1.3 1-2.2 2.3-2.2h11.2 M8.6 8.4h6",
-  models: "M12 3.4 20 7.7v8.6l-8 4.3-8-4.3V7.7Z M4.2 7.9 12 12l7.8-4.1 M12 12v8.4",
-  settings: "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z M12 3v2.4 M12 18.6V21 M3 12h2.4 M18.6 12H21 M5.6 5.6l1.7 1.7 M16.7 16.7l1.7 1.7 M18.4 5.6l-1.7 1.7 M7.3 16.7l-1.7 1.7",
+  settings: "M12 3.4 19.5 7.7v8.6L12 20.6 4.5 16.3V7.7Z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
   copy: "M9 9h10.5v10.5H9Z M5.8 15H4.5V4.5H15v1.3",
   trash: "M4.5 7h15 M9.5 7V4.5h5V7 M6.8 7l.8 12.5h8.8l.8-12.5 M10.3 10.5v5.5 M13.7 10.5v5.5",
   check: "m5 12.6 4.4 4.4L19 7.4",
   close: "M6.5 6.5l11 11 M17.5 6.5l-11 11",
   search: "M10.8 17a6.2 6.2 0 1 0 0-12.4 6.2 6.2 0 0 0 0 12.4Z M15.4 15.4 20 20",
-  download: "M12 4v11 M7.5 11 12 15.5 16.5 11 M5 19.5h14",
-  folder: "M3.8 6.5a1 1 0 0 1 1-1h4.6l2 2.4h7.8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4.8a1 1 0 0 1-1-1Z",
+  save: "M12 4v11 M7.5 11 12 15.5 16.5 11 M5 19.5h14",
   plus: "M12 5.5v13 M5.5 12h13",
   back: "M14.5 6 8.5 12l6 6",
+  down: "m7 10 5 5 5-5",
+  open: "m10 7 5 5-5 5",
   retry: "M19.5 12a7.5 7.5 0 1 1-2.4-5.5 M19.5 4.5v3.6h-3.6",
   minimize: "M6 12.5h12",
   maximize: "M6.5 6.5h11v11h-11Z",
+  more: "M6 12h.01 M12 12h.01 M18 12h.01",
+  edit: "M5 19h3.2L18.6 8.6a2.26 2.26 0 0 0-3.2-3.2L5 15.8Z M13.6 7.2l3.2 3.2",
+  flag: "M6 20.5V4.4 M6 5h11.5l-2.3 3.8 2.3 3.8H6",
+  insert: "M9 4.5h6 M9 19.5h6 M12 4.5v15",
+  play: "M8 5.2v13.6L19 12Z",
+  pause: "M7.5 5.5h3v13h-3Z M13.5 5.5h3v13h-3Z",
+  stop: "M7 7h10v10H7Z",
 };
+/** These are filled instead of drawn with a line. */
+const SOLID = ["play", "pause", "stop"];
 
-export function icon(name, size = 18) {
+export function icon(name, size = 16) {
   const namespace = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(namespace, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -61,10 +75,18 @@ export function icon(name, size = 18) {
   svg.setAttribute("height", size);
   svg.setAttribute("aria-hidden", "true");
   svg.classList.add("icon");
+  svg.classList.toggle("solid", SOLID.includes(name));
   const path = document.createElementNS(namespace, "path");
   path.setAttribute("d", ICONS[name]);
+  if (name === "more") {
+    path.setAttribute("stroke-width", 2.6);
+  }
   svg.append(path);
   return svg;
+}
+
+export function button(label, onClick, { symbol, kind = "", ...extra } = {}) {
+  return h("button", { type: "button", class: `button ${kind}`, onClick, ...extra }, symbol && icon(symbol, 15), label);
 }
 
 export function iconButton(name, label, onClick, extra = {}) {
@@ -79,9 +101,21 @@ export function segmented(label, options, value, onChange) {
       {
         type: "button",
         role: "radio",
+        tabIndex: key === value ? 0 : -1,
         "aria-checked": String(key === value),
+        onKeydown: (event) => {
+          const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+          if (step) {
+            event.preventDefault();
+            const index = buttons.indexOf(event.currentTarget);
+            const next = buttons[(index + step + buttons.length) % buttons.length];
+            next.focus();
+            next.click();
+          }
+        },
         onClick: () => {
           for (const [index, [other]] of options.entries()) {
+            buttons[index].tabIndex = other === key ? 0 : -1;
             buttons[index].setAttribute("aria-checked", String(other === key));
           }
           onChange(key);
@@ -93,7 +127,108 @@ export function segmented(label, options, value, onChange) {
   return h("div", { class: "segmented", role: "radiogroup", "aria-label": label }, buttons);
 }
 
-export function toggle(label, value, onChange) {
+/** Views of the same thing. `options` are a key, a label and maybe a number. */
+export function tabs(label, options, value, onChange) {
+  const buttons = options.map(([key, text, count], index) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        "aria-selected": String(key === value),
+        tabIndex: key === value ? 0 : -1,
+        onClick: () => choose(index),
+        onKeydown: (event) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+          if (step) {
+            const next = (index + step + options.length) % options.length;
+            choose(next);
+            buttons[next].focus();
+          }
+        },
+      },
+      text,
+      count > 0 && h("span", { class: "count" }, count),
+    ),
+  );
+  function choose(index) {
+    buttons.forEach((other, position) => {
+      other.setAttribute("aria-selected", String(position === index));
+      other.tabIndex = position === index ? 0 : -1;
+    });
+    onChange(options[index][0]);
+  }
+  return h("div", { class: "tabs", role: "tablist", "aria-label": label }, buttons);
+}
+
+/** A list of things to do or to choose, below `anchor`. An item is `null` for a
+    line between two, or has a label and an action, and maybe a symbol, a detail,
+    and whether it is chosen. */
+export function openMenu(anchor, items, { label = "", end = false } = {}) {
+  const isChoice = items.some((item) => item && "chosen" in item);
+  const list = h(
+    "div",
+    { class: "menu", role: "menu", "aria-label": label, popover: "auto" },
+    items.map((item) =>
+      item
+        ? h(
+            "button",
+            {
+              type: "button",
+              role: isChoice ? "menuitemradio" : "menuitem",
+              "aria-checked": isChoice ? String(Boolean(item.chosen)) : undefined,
+              class: item.danger ? "danger" : "",
+              title: item.title,
+              onClick: () => {
+                list.hidePopover();
+                item.action();
+              },
+            },
+            isChoice ? (item.chosen ? icon("check", 15) : h("span", {})) : item.symbol ? icon(item.symbol, 15) : h("span", {}),
+            h("span", { dir: "auto" }, item.label),
+            item.hint && h("span", { class: "facts" }, item.hint),
+            item.detail && h("small", {}, item.detail),
+          )
+        : h("hr", {}),
+    ),
+  );
+  document.body.append(list);
+  anchor.setAttribute("aria-expanded", "true");
+  list.addEventListener("toggle", (event) => {
+    if (event.newState === "closed") {
+      anchor.setAttribute("aria-expanded", "false");
+      list.remove();
+    }
+  });
+  list.addEventListener("keydown", (event) => {
+    if (["Escape", "Tab"].includes(event.key)) {
+      list.hidePopover();
+      anchor.focus();
+      return;
+    }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      const buttons = [...list.querySelectorAll("button")];
+      const at = buttons.indexOf(document.activeElement);
+      buttons[(at + step + buttons.length) % buttons.length].focus();
+    }
+  });
+  list.showPopover();
+  const from = anchor.getBoundingClientRect();
+  const size = list.getBoundingClientRect();
+  const left = end ? from.right - size.width : from.left;
+  list.style.left = `${Math.max(8, Math.min(left, innerWidth - size.width - 8))}px`;
+  // Below what was pressed, if necessary with a scroll bar. Above it only where
+  // there is hardly any room.
+  const below = innerHeight - from.bottom - 12;
+  const goesUp = size.height > below && below < 220 && from.top > below;
+  list.style.maxHeight = `${goesUp ? from.top - 12 : below}px`;
+  list.style.top = goesUp ? `${from.top - 4 - Math.min(size.height, from.top - 12)}px` : `${from.bottom + 4}px`;
+  (list.querySelector('[aria-checked="true"]') ?? list.querySelector("button"))?.focus();
+}
+
+export function toggle(label, value, onChange, extra = {}) {
   return h(
     "label",
     { class: "switch" },
@@ -103,8 +238,17 @@ export function toggle(label, value, onChange) {
       checked: value,
       "aria-label": label,
       onChange: (event) => onChange(event.target.checked),
+      ...extra,
     }),
     h("span", { class: "track" }),
+  );
+}
+
+export function select(label, options, value, onChange) {
+  return h(
+    "select",
+    { "aria-label": label, onChange: (event) => onChange(event.target.value) },
+    options.map(([key, text]) => h("option", { value: key, selected: String(key) === String(value) }, text)),
   );
 }
 
@@ -134,29 +278,61 @@ export function toast(message, kind = "note") {
   const area = document.getElementById("toasts");
   area.replaceChildren(h("p", { class: `toast ${kind}` }, message));
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => area.replaceChildren(), kind === "problem" ? 9000 : 3200);
+  toastTimer = setTimeout(() => area.replaceChildren(), kind === "problem" ? 9000 : 2600);
+}
+
+function ask(content, answer) {
+  const dialog = document.getElementById("dialog");
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      dialog.close();
+      resolve(value);
+    };
+    dialog.replaceChildren(...content(finish));
+    dialog.oncancel = () => resolve(answer);
+    dialog.showModal();
+  });
 }
 
 /** Ask before something that cannot be undone. */
 export function confirmAction(question, action) {
-  const dialog = document.getElementById("dialog");
-  return new Promise((resolve) => {
-    const finish = (answer) => {
-      dialog.close();
-      resolve(answer);
-    };
-    dialog.replaceChildren(
+  return ask(
+    (finish) => [
       h("p", {}, question),
       h(
         "div",
         { class: "buttons" },
-        h("button", { type: "button", class: "button", onClick: () => finish(false) }, "Keep"),
-        h("button", { type: "button", class: "button danger", onClick: () => finish(true) }, action),
+        button("Cancel", () => finish(false)),
+        button(action, () => finish(true), { kind: "danger" }),
+      ),
+    ],
+    false,
+  );
+}
+
+/** Ask for a short text. The answer is empty if the user changed their mind. */
+export function askForText(question, value, action) {
+  return ask((finish) => {
+    const field = h("input", { type: "text", value, maxLength: 80, autofocus: true });
+    const form = h(
+      "form",
+      {
+        onSubmit: (event) => {
+          event.preventDefault();
+          finish(field.value.trim());
+        },
+      },
+      h("label", {}, h("span", {}, question), field),
+      h(
+        "div",
+        { class: "buttons" },
+        button("Cancel", () => finish("")),
+        h("button", { type: "submit", class: "button primary" }, action),
       ),
     );
-    dialog.oncancel = () => resolve(false);
-    dialog.showModal();
-  });
+    setTimeout(() => field.select());
+    return [form];
+  }, "");
 }
 
 export function debounce(action, delay = 600) {
@@ -188,24 +364,36 @@ export function clock(ms) {
     : `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
 }
 
-export function when(ms) {
+export const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** Today, yesterday, or a date. */
+export function day(ms) {
   const date = new Date(ms);
-  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const day = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
-  const days = Math.round((day(new Date()) - day(date)) / 86_400_000);
-  if (days === 0) {
-    return time;
+  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const days = Math.round((midnight(new Date()) - midnight(date)) / 86_400_000);
+  if (days < 2) {
+    return ["Today", "Yesterday"][Math.max(0, days)];
   }
-  if (days === 1) {
-    return `Yesterday, ${time}`;
-  }
-  const options = { day: "numeric", month: "short" };
+  const options = { weekday: "short", day: "numeric", month: "short" };
   if (date.getFullYear() !== new Date().getFullYear()) {
     options.year = "numeric";
   }
-  return `${date.toLocaleDateString([], options)}, ${time}`;
+  return date.toLocaleDateString([], options);
 }
+
+export const when = (ms) => (day(ms) === "Today" ? time(ms) : `${day(ms)}, ${time(ms)}`);
 
 export function megabytes(bytes) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)}\u00a0GB` : `${Math.round(bytes / 1e6)}\u00a0MB`;
 }
+
+/** The name of a program without its ending, such as "Chrome". */
+export const program = (name) => name.replace(/\.exe$/i, "").replace(/^./, (first) => first.toUpperCase());
+
+/** A text with headings and lists as one line. */
+export const glance = (text) =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/^\s*(#+|[-*]( \[[ xX]\])?|\d+\.|>)\s+/, "").replace(/\*\*|`/g, "").trim())
+    .filter(Boolean)
+    .join(" ");

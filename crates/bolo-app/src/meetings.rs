@@ -36,8 +36,28 @@ impl MeetingStatus {
 
 #[derive(Debug, Clone, Serialize)]
 struct Live {
+    id: i64,
+    microphone: bool,
+    system: bool,
+    title: String,
+    /// Moments the user marked, in milliseconds.
+    marks: Vec<i64>,
     /// For example that only the microphone could be recorded.
     notice: Option<String>,
+}
+
+impl Live {
+    fn of(recorder: &MeetingRecorder) -> Self {
+        let about = recorder.about().clone();
+        Self {
+            id: recorder.id(),
+            microphone: recorder.has_microphone(),
+            system: recorder.has_system(),
+            title: about.title,
+            marks: about.marks,
+            notice: recorder.notice.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -46,6 +66,8 @@ pub enum Work {
     #[default]
     Idle,
     Working {
+        /// Of the meeting.
+        title: String,
         step: String,
         share: f32,
     },
@@ -61,7 +83,7 @@ pub enum Work {
 
 #[derive(Default)]
 pub struct Meetings {
-    recorder: Mutex<Option<(MeetingRecorder, String)>>,
+    recorder: Mutex<Option<MeetingRecorder>>,
     control: Mutex<Option<Arc<Control>>>,
     /// Held while a recording is worked on, so they are done one by one.
     turn: Mutex<()>,
@@ -87,11 +109,19 @@ impl Meetings {
         }
     }
 
+    /// The loudest moment of both sides in every second of the running meeting.
+    pub fn so_far(&self) -> Vec<(f32, f32)> {
+        lock(&self.recorder)
+            .as_ref()
+            .map(MeetingRecorder::so_far)
+            .unwrap_or_default()
+    }
+
     /// Close the files properly when Bolo quits during a meeting. The recording
     /// is offered again at the next start.
     pub fn shutdown(&self) {
         self.cancel();
-        if let Some((recorder, _)) = lock(&self.recorder).take() {
+        if let Some(recorder) = lock(&self.recorder).take() {
             let _ = recorder.stop();
         }
     }
@@ -111,44 +141,63 @@ fn set_work(state: &AppState, work: Work) {
 }
 
 pub fn start(state: &Arc<AppState>, title: String) -> Result<(), String> {
-    let config = state.config();
-    let notice = {
+    state.stop_microphone_test();
+    let live = {
         let mut slot = lock(&state.meetings.recorder);
         if slot.is_some() {
             return Err("A meeting is already being recorded.".into());
         }
-        let recorder =
-            MeetingRecorder::start(&state.paths, &config.meetings, config.audio.microphone.clone())?;
-        let notice = recorder.notice.clone();
-        *slot = Some((recorder, title));
-        notice
+        let recorder = MeetingRecorder::start(&state.paths, &state.config(), &title)?;
+        let live = Live::of(&recorder);
+        *slot = Some(recorder);
+        live
     };
-    update(state, |status| status.recording = Some(Live { notice }));
+    let id = live.id;
+    update(state, |status| status.recording = Some(live));
     let weak = Arc::downgrade(state);
     std::thread::spawn(move || loop {
         std::thread::sleep(meeting::LEVEL_INTERVAL);
         let Some(state) = weak.upgrade() else { return };
         let levels = lock(&state.meetings.recorder)
-            .as_ref()
-            .map(|(recorder, _)| recorder.levels());
+            .as_mut()
+            .filter(|recorder| recorder.id() == id)
+            .map(MeetingRecorder::levels);
         let Some(levels) = levels else { return };
         let _ = state.app.emit("meeting-level", levels);
     });
     Ok(())
 }
 
+/// Keep a reopened window or a different page in sync with the live recorder.
+fn change<T>(state: &AppState, change: impl FnOnce(&mut MeetingRecorder) -> T) -> Result<T, String> {
+    let mut slot = lock(&state.meetings.recorder);
+    let recorder = slot.as_mut().ok_or("No meeting is being recorded.")?;
+    let result = change(recorder);
+    let live = Live::of(recorder);
+    update(state, |status| status.recording = Some(live));
+    Ok(result)
+}
+
+pub fn set_title(state: &AppState, title: &str) -> Result<(), String> {
+    change(state, |recorder| recorder.set_title(title))
+}
+
+pub fn mark(state: &AppState) -> Result<i64, String> {
+    change(state, MeetingRecorder::mark)
+}
+
 pub fn stop(state: &Arc<AppState>) -> Result<(), String> {
-    let (recorder, title) = lock(&state.meetings.recorder)
+    let recorder = lock(&state.meetings.recorder)
         .take()
         .ok_or("No meeting is being recorded.")?;
     let recording = recorder.stop();
     update(state, |status| status.recording = None);
-    process(state, recording?, title);
+    process(state, recording?);
     Ok(())
 }
 
 /// Transcribe a recording and write notes, in the background.
-pub fn process(state: &Arc<AppState>, recording: Recording, title: String) {
+pub fn process(state: &Arc<AppState>, recording: Recording) {
     let state = Arc::clone(state);
     std::thread::spawn(move || {
         let _turn = lock(&state.meetings.turn);
@@ -160,12 +209,13 @@ pub fn process(state: &Arc<AppState>, recording: Recording, title: String) {
         set_work(
             &state,
             Work::Working {
+                title: recording.about.title.clone(),
                 step: "Loading the speech model".into(),
                 share: 0.0,
             },
         );
         let folder = recording.folder.display();
-        let work = match work(&state, &recording, title, &control) {
+        let work = match work(&state, &recording, &control) {
             Ok((entry_id, notice)) => Work::Done { entry_id, notice },
             Err(BatchError::Cancelled) => Work::Failed {
                 message: format!("Stopped. The recording is kept in {folder} and can be transcribed later."),
@@ -183,38 +233,36 @@ pub fn process(state: &Arc<AppState>, recording: Recording, title: String) {
 fn work(
     state: &AppState,
     recording: &Recording,
-    title: String,
     control: &Control,
 ) -> Result<(i64, Option<String>), BatchError> {
     let config = state.config();
-    let (mut entry, segments) = meeting::transcribe(
+    let report = |step: String, share| {
+        let title = recording.about.title.clone();
+        set_work(state, Work::Working { title, step, share });
+    };
+    let (entry, segments) = meeting::transcribe(
         recording,
         &state.launcher,
         &state.paths,
         &config,
         &state.hardware(),
         control,
-        |progress| {
-            let (step, share) = (progress.step, progress.share);
-            set_work(state, Work::Working { step, share });
-        },
+        |progress| report(progress.step, progress.share),
     )?;
-    if !title.trim().is_empty() {
-        entry.title = title;
-    }
     // Saved before the notes: whatever happens to them, the transcript is safe.
-    let id = lock(&state.history)
-        .add(&entry, &segments)
-        .map_err(|error| BatchError::Failed(format!("The transcript could not be saved: {error}")))?;
+    let id = {
+        let mut history = lock(&state.history);
+        history
+            .add(&entry, &segments)
+            .and_then(|id| history.add_marks(id, &recording.about.marks).map(|()| id))
+            .map_err(|error| BatchError::Failed(format!("The transcript could not be saved: {error}")))?
+    };
     meeting::mark_done(recording, config.meetings.keep_audio);
     let _ = state.app.emit("history", ());
     if !config.meetings.summarize {
         return Ok((id, None));
     }
-    let report = |share| {
-        let step = "Writing notes".into();
-        set_work(state, Work::Working { step, share });
-    };
+    let report = |share| report("Writing notes".into(), share);
     Ok((id, write_notes(state, id, &segments, report).err()))
 }
 
@@ -262,6 +310,6 @@ pub fn resume(state: &Arc<AppState>, folder: &PathBuf) -> Result<(), String> {
         .into_iter()
         .find(|recording| &recording.folder == folder)
         .ok_or("That recording no longer exists.")?;
-    process(state, recording, String::new());
+    process(state, recording);
     Ok(())
 }

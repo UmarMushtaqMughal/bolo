@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::modes::{self, Mode};
 use crate::vocabulary::Vocabulary;
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -100,6 +100,12 @@ impl Default for Hotkeys {
 pub struct AudioConfig {
     /// Microphone id, or null for the system default.
     pub microphone: Option<String>,
+    /// Make a quiet voice louder before it is written down. One that is loud
+    /// enough is left alone.
+    pub boost: bool,
+    /// For the boost, also raise the microphone's input volume in the system while
+    /// it records a dictation. Afterwards it goes back.
+    pub raise_input_volume: bool,
     /// Recording stops by itself after this long.
     pub max_seconds: u32,
     /// In tap-to-talk, stop after this much silence. 0 waits for the key.
@@ -112,6 +118,8 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             microphone: None,
+            boost: true,
+            raise_input_volume: false,
             max_seconds: 600,
             auto_stop_silence_ms: 0,
             sounds: true,
@@ -351,11 +359,14 @@ pub enum Theme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayDesign {
-    /// A glowing ball, and below it the words so far.
+    /// A bar at the edge of the screen with the voice, the mode, the time and the
+    /// words so far.
     #[default]
+    Bar,
+    /// The original glowing ball with a caption below it.
     Orb,
-    /// A small oval with a few bars: green while you speak, blue while it works,
-    /// red when something went wrong.
+    /// A small oval of dark glass with a few bars: green while you speak, blue
+    /// while it works, red when something went wrong.
     Mini,
 }
 
@@ -374,10 +385,9 @@ pub struct InterfaceConfig {
     pub theme: Theme,
     pub overlay_design: OverlayDesign,
     pub overlay: OverlayPosition,
-    /// Show the words so far while recording. Only the orb does.
+    /// Show the words so far while recording. Available with Bar and Orb.
     pub live_preview: bool,
-    /// Show the wallpaper softly through the window, and the colours of the
-    /// screen through the mini. Off uses plain colours.
+    /// Let the colours of the screen shine through the mini.
     pub glass: bool,
     pub start_hidden: bool,
     pub start_with_system: bool,
@@ -387,7 +397,7 @@ impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
             theme: Theme::System,
-            overlay_design: OverlayDesign::Orb,
+            overlay_design: OverlayDesign::Bar,
             overlay: OverlayPosition::Top,
             live_preview: true,
             glass: true,
@@ -463,7 +473,16 @@ impl Config {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        // Bar is the default in version 4. Omit its new name on disk so 0.3 can
+        // still open the file on rollback and use its own default, Orb. In the
+        // live UI and schema the three design names are always distinct.
+        let mut saved = serde_json::to_value(self).map_err(io::Error::other)?;
+        if self.interface.overlay_design == OverlayDesign::Bar {
+            if let Some(interface) = saved["interface"].as_object_mut() {
+                interface.remove("overlay_design");
+            }
+        }
+        let text = serde_json::to_string_pretty(&saved).map_err(io::Error::other)?;
         let temporary = path.with_extension("json.tmp");
         fs::write(&temporary, text + "\n")?;
         fs::rename(&temporary, path)
@@ -484,6 +503,20 @@ impl Config {
             "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.";
         if self.version < 3 && self.meetings.notes_prompt.starts_with(first_line) {
             self.meetings.notes_prompt = modes::MEETING_NOTES_PROMPT.into();
+        }
+        // Configs written before Bar existed used Orb when no design was named.
+        if self.version < 4 && self.interface.overlay_design == OverlayDesign::Bar {
+            self.interface.overlay_design = OverlayDesign::Orb;
+        }
+        // Modes are written down as well, so a new one has to be put there.
+        if self.version < 4 && !self.modes.is_empty() && self.mode(modes::AGENT).is_none() {
+            let place = self
+                .modes
+                .iter()
+                .position(|mode| mode.id == modes::EDIT)
+                .unwrap_or(self.modes.len());
+            let added = modes::built_in().into_iter().find(|mode| mode.id == modes::AGENT);
+            self.modes.splice(place..place, added);
         }
         self.version = CONFIG_VERSION;
         self.speech.window_seconds = self.speech.window_seconds.clamp(10, 30);
@@ -610,6 +643,69 @@ mod tests {
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).config, config);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn older_settings_get_the_new_mode_once() {
+        let path = temporary("version-3");
+        fs::write(
+            &path,
+            r#"{"version": 3, "active_mode": "email", "interface": {"overlay_design": "orb"},
+                "modes": [{"id": "email", "name": "My email"}, {"id": "edit", "name": "Edit"}]}"#,
+        )
+        .unwrap();
+        let mut config = Config::load(&path).config;
+        let ids: Vec<&str> = config.modes.iter().map(|mode| mode.id.as_str()).collect();
+        assert_eq!(ids, ["email", modes::AGENT, "edit"]);
+        assert_eq!(config.modes[0].name, "My email");
+        assert_eq!(config.active_mode, "email");
+        assert_eq!(config.interface.overlay_design, OverlayDesign::Orb);
+        assert!(config.audio.boost && !config.audio.raise_input_volume);
+        // Who deletes it does not get it back.
+        config.modes.remove(1);
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).config, config);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn version_0_3_can_still_read_the_settings() {
+        let path = temporary("design-rollback");
+        let mut config = Config::default();
+        for (design, expected) in [
+            (OverlayDesign::Bar, None),
+            (OverlayDesign::Orb, Some("orb")),
+            (OverlayDesign::Mini, Some("mini")),
+        ] {
+            config.interface.overlay_design = design;
+            config.save(&path).unwrap();
+            let disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(disk["interface"]["overlay_design"].as_str(), expected);
+            assert_eq!(Config::load(&path).config.interface.overlay_design, design);
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        let text = serde_json::to_value(config).unwrap();
+        // It knows no other kinds of modes.
+        for mode in text["modes"].as_array().unwrap() {
+            assert!(["raw", "fix", "rewrite"].contains(&mode["kind"].as_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn upgrading_preserves_the_old_design_including_the_implicit_default() {
+        for (interface, expected) in [
+            ("{}", OverlayDesign::Orb),
+            (r#"{"overlay_design":"orb"}"#, OverlayDesign::Orb),
+            (r#"{"overlay_design":"mini","glass":false}"#, OverlayDesign::Mini),
+        ] {
+            let old = format!(r#"{{"version":3,"interface":{interface}}}"#);
+            let config = serde_json::from_str::<Config>(&old).unwrap().normalized();
+            assert_eq!(config.interface.overlay_design, expected);
+            if expected == OverlayDesign::Mini {
+                assert!(!config.interface.glass);
+            }
+        }
+        assert_eq!(Config::default().interface.overlay_design, OverlayDesign::Bar);
     }
 
     #[test]

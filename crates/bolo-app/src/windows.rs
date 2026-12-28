@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bolo_core::config::{InterfaceConfig, Theme};
-use serde::Serialize;
 use tauri::window::Color;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
@@ -63,10 +62,6 @@ fn make_main(state: &Arc<AppState>) -> tauri::Result<WebviewWindow> {
         .theme(theme(interface.theme))
         .data_directory(browser_data(state))
         .additional_browser_args(BROWSER_ARGUMENTS);
-    // macOS has a dependable blur of its own; elsewhere the page paints the
-    // glass, see `glass.rs`.
-    #[cfg(target_os = "macos")]
-    let builder = builder.transparent(true);
     let main = builder.build()?;
     let weak = Arc::downgrade(state);
     let window = main.clone();
@@ -75,11 +70,6 @@ fn make_main(state: &Arc<AppState>) -> tauri::Result<WebviewWindow> {
             api.prevent_close();
             if let Some(state) = weak.upgrade() {
                 hide_main(&state);
-            }
-        }
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-            if let Some(placement) = placement(&window) {
-                let _ = window.emit_to(MAIN, "placed", placement);
             }
         }
         WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
@@ -122,24 +112,15 @@ pub fn apply_appearance(app: &AppHandle, interface: &InterfaceConfig) {
         return;
     };
     let _ = window.set_theme(theme(interface.theme));
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::window::{Effect, EffectsBuilder};
-        let effects = interface
-            .glass
-            .then(|| EffectsBuilder::new().effect(Effect::HudWindow).build());
-        let _ = window.set_effects(effects);
-    }
-    #[cfg(not(target_os = "macos"))]
     let _ = window.set_background_color(Some(plain_colour(&window)));
 }
 
-/// Shown until a page has drawn itself; the same as --solid in base.css.
+/// Shown until a page has drawn itself; the same as --ground in base.css.
 fn plain_colour(window: &WebviewWindow) -> Color {
     if window.theme().is_ok_and(|theme| theme == tauri::Theme::Dark) {
-        Color(16, 32, 31, 255)
+        Color(22, 25, 24, 255)
     } else {
-        Color(230, 238, 235, 255)
+        Color(255, 255, 255, 255)
     }
 }
 
@@ -194,6 +175,7 @@ fn let_go_of_main(state: &Arc<AppState>) {
 /// Closing the window leaves Bolo in the notification area, where the key keeps
 /// working. Only "Quit Bolo" ends it, and the first time Bolo says so.
 pub fn hide_main(state: &Arc<AppState>) {
+    state.stop_microphone_test();
     if let Some(window) = state.app.get_webview_window(MAIN) {
         let _ = window.hide();
     }
@@ -280,29 +262,6 @@ pub fn close_update(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(UPDATE) {
         let _ = window.destroy();
     }
-}
-
-/// Where the page lies on its screen, in the page's own units. The wallpaper
-/// behind the glass stays in place while the window moves over it.
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct Placement {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-pub fn placement(window: &WebviewWindow) -> Option<Placement> {
-    let position = window.inner_position().ok()?;
-    let monitor = window.current_monitor().ok()??;
-    let scale = window.scale_factor().ok()?;
-    let (origin, size) = (monitor.position(), monitor.size());
-    Some(Placement {
-        x: f64::from(position.x - origin.x) / scale,
-        y: f64::from(position.y - origin.y) / scale,
-        width: f64::from(size.width) / scale,
-        height: f64::from(size.height) / scale,
-    })
 }
 
 /// The screen the user is working on.

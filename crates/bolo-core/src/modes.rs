@@ -10,6 +10,7 @@ pub const CHAT: &str = "chat";
 pub const COMMIT: &str = "commit";
 pub const MARKDOWN: &str = "markdown";
 pub const ENGLISH: &str = "english";
+pub const AGENT: &str = "agent";
 pub const EDIT: &str = "edit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -250,6 +251,36 @@ verb the day before yesterday; \"time pe\" is on time; \"tak\" is by or until; \
             ..Mode::default()
         },
         Mode {
+            id: AGENT.into(),
+            name: "Agent prompt".into(),
+            description: "A clear task for a coding agent such as Claude Code, Codex or Cursor.".into(),
+            kind: ModeKind::Rewrite,
+            prompt: "\
+Rewrite the dictated request as a prompt for a coding agent, in English. Be an editor, not a \
+planner. Preserve the task, numbers, identifiers and limits. Keep possible causes as alternatives. \
+A question asks for investigation, not implementation.
+
+Start with the goal. Use bullets if there are several requested changes. Put explicit prohibitions \
+under Constraints; \"mat chherna\" means \"leave unchanged\". A simple request needs just one sentence. \
+Include only what the speaker asked for, with no solution or commentary."
+                .into(),
+            examples: vec![
+                Example::new(
+                    "footer ka logo zara chhota kar do",
+                    "Make the logo in the footer a little smaller.",
+                ),
+                Example::new(
+                    "gallery khulne mein der lagti hai dekho ke tasweerein waja hain ya database",
+                    "Investigate why the gallery opens slowly and whether the images or the database are responsible.",
+                ),
+                Example::new(
+                    "order form mein postcode lazmi hona chahiye agar khali ho to lal nishan dikhao label ko mat chherna",
+                    "Require a postcode on the order form. Show a red indicator when it is empty.\n\nConstraints:\n- Leave the label unchanged.",
+                ),
+            ],
+            ..Mode::default()
+        },
+        Mode {
             id: EDIT.into(),
             name: "Edit selection".into(),
             description: "Select text, then say how to change it.".into(),
@@ -274,11 +305,23 @@ mod tests {
         let modes = built_in();
         let ids: HashSet<_> = modes.iter().map(|mode| mode.id.as_str()).collect();
         assert_eq!(ids.len(), modes.len(), "ids are unique");
-        for id in [RAW, CLEAN, EMAIL, CHAT, COMMIT, MARKDOWN, ENGLISH, EDIT] {
+        for id in [RAW, CLEAN, EMAIL, CHAT, COMMIT, MARKDOWN, ENGLISH, AGENT, EDIT] {
             assert!(ids.contains(id), "{id} is missing");
         }
         for mode in &modes {
             assert_eq!(mode.prompt.is_empty(), mode.kind == ModeKind::Raw, "{}", mode.id);
         }
+    }
+
+    /// The speech is mostly Urdu and the prompt English, so none of these words
+    /// was said in them. They still have to be allowed.
+    #[test]
+    fn an_agent_prompt_may_use_the_words_every_task_needs() {
+        let agent = built_in().into_iter().find(|mode| mode.id == AGENT).unwrap();
+        let written = "Add, change, check, create, find out why, fix, keep, make, move, remove, rename, \
+                       replace, report, show, update, use and write the code, function, file, page, \
+                       button, option, setting, default and error of all users. Do not touch the rest.";
+        let copied = crate::guard::copied_from_examples(&agent.examples, "", written);
+        assert!(copied.is_empty(), "{copied:?}");
     }
 }
