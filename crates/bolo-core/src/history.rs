@@ -1,10 +1,14 @@
 //! Everything Bolo has transcribed, in one local SQLite file.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+
+use crate::notes;
+use crate::talk::{self, Overview};
 
 pub type Result<T> = rusqlite::Result<T>;
 
@@ -174,6 +178,16 @@ END;
 PRAGMA user_version = 1;
 ";
 
+/// Since version 2. Bolo 0.3 can go on with a file that has it.
+const MARKS: &str = "
+CREATE TABLE marks (
+    entry_id INTEGER NOT NULL REFERENCES entries (id) ON DELETE CASCADE,
+    at_ms    INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, at_ms)
+) WITHOUT ROWID;
+PRAGMA user_version = 2;
+";
+
 impl History {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -193,10 +207,12 @@ impl History {
         database.pragma_update(None, "synchronous", "NORMAL")?;
         database.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = database.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version == 0 {
-            let transaction = database.transaction()?;
-            transaction.execute_batch(SCHEMA)?;
-            transaction.commit()?;
+        for (since, change) in [(1, SCHEMA), (2, MARKS)] {
+            if version < since {
+                let transaction = database.transaction()?;
+                transaction.execute_batch(change)?;
+                transaction.commit()?;
+            }
         }
         Ok(Self { database })
     }
@@ -285,6 +301,65 @@ impl History {
                 })
             })?
             .collect()
+    }
+
+    /// Who speaks when in each meeting, by the id of its entry.
+    pub fn overviews(&self) -> Result<HashMap<i64, Overview>> {
+        let mut statement = self.database.prepare_cached(
+            "SELECT id, duration_ms, start_ms, end_ms, speaker FROM entries
+             JOIN segments ON segments.entry_id = entries.id
+             WHERE kind = 'meeting' ORDER BY id, position",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut meetings: HashMap<i64, (i64, Vec<TimedText>)> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let (_, segments) = meetings.entry(row.get(0)?).or_insert((row.get(1)?, Vec::new()));
+            segments.push(TimedText {
+                start_ms: row.get(2)?,
+                end_ms: row.get(3)?,
+                speaker: row.get(4)?,
+                text: String::new(),
+            });
+        }
+        Ok(meetings
+            .into_iter()
+            .map(|(id, (duration_ms, segments))| (id, talk::overview(&segments, duration_ms)))
+            .collect())
+    }
+
+    /// Moments of a recording that the user marked, in milliseconds.
+    pub fn marks(&self, id: i64) -> Result<Vec<i64>> {
+        self.database
+            .prepare_cached("SELECT at_ms FROM marks WHERE entry_id = ?1 ORDER BY at_ms")?
+            .query_map([id], |row| row.get(0))?
+            .collect()
+    }
+
+    pub fn add_marks(&mut self, id: i64, marks: &[i64]) -> Result<()> {
+        let transaction = self.database.transaction()?;
+        for at_ms in marks {
+            transaction.execute(
+                "INSERT OR IGNORE INTO marks (entry_id, at_ms) VALUES (?1, ?2)",
+                params![id, at_ms],
+            )?;
+        }
+        transaction.commit()
+    }
+
+    /// Give a voice its name, in the transcript and in the notes.
+    pub fn rename_speaker(&mut self, id: i64, from: &str, to: &str) -> Result<()> {
+        let transaction = self.database.transaction()?;
+        transaction.execute(
+            "UPDATE segments SET speaker = ?3 WHERE entry_id = ?1 AND speaker = ?2",
+            params![id, from, to],
+        )?;
+        let written: String =
+            transaction.query_row("SELECT notes FROM entries WHERE id = ?1", [id], |row| row.get(0))?;
+        transaction.execute(
+            "UPDATE entries SET notes = ?2 WHERE id = ?1",
+            params![id, notes::renamed(&written, from, to)],
+        )?;
+        transaction.commit()
     }
 
     pub fn set_notes(&self, id: i64, notes: &str) -> Result<()> {
@@ -430,6 +505,62 @@ mod tests {
         history.delete(id).unwrap();
         assert!(history.get(id).unwrap().is_none());
         assert!(history.segments(id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_voice_gets_its_name_everywhere() {
+        let mut history = History::in_memory().unwrap();
+        let segment = |speaker: &str| TimedText {
+            end_ms: 900,
+            speaker: speaker.into(),
+            text: "salam".into(),
+            ..TimedText::default()
+        };
+        let mut meeting = Entry::new(EntryKind::Meeting);
+        meeting.notes = "- [ ] **Speaker 1**: Call Speaker 10".into();
+        let id = history
+            .add(&meeting, &[segment("Speaker 1"), segment("Speaker 10")])
+            .unwrap();
+        history.rename_speaker(id, "Speaker 1", "Bilal").unwrap();
+        let speakers: Vec<String> = history
+            .segments(id)
+            .unwrap()
+            .into_iter()
+            .map(|segment| segment.speaker)
+            .collect();
+        assert_eq!(speakers, ["Bilal", "Speaker 10"]);
+        assert_eq!(
+            history.get(id).unwrap().unwrap().notes,
+            "- [ ] **Bilal**: Call Speaker 10"
+        );
+        assert_eq!(history.overviews().unwrap()[&id].voices, ["Bilal", "Speaker 10"]);
+    }
+
+    #[test]
+    fn marks_belong_to_their_entry() {
+        let mut history = History::in_memory().unwrap();
+        let id = history.add(&Entry::new(EntryKind::Meeting), &[]).unwrap();
+        history.add_marks(id, &[9_000, 2_000, 9_000]).unwrap();
+        assert_eq!(history.marks(id).unwrap(), [2_000, 9_000]);
+        history.delete(id).unwrap();
+        assert!(history.marks(id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_history_of_version_0_3_goes_on() {
+        let path = std::env::temp_dir().join(format!("bolo-history-old-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        drop(old);
+        let mut history = History::open(&path).unwrap();
+        let id = history.add(&dictation("purana", 5), &[]).unwrap();
+        history.add_marks(id, &[1]).unwrap();
+        drop(history);
+        assert_eq!(History::open(&path).unwrap().marks(id).unwrap(), [1]);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 
     #[test]

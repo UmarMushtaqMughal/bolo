@@ -1,0 +1,688 @@
+/* Buttons, fields, menus and everything else that is the same on every page. */
+
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon.solid {
+  fill: currentColor;
+  stroke: none;
+}
+
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+/* ---- Buttons ---------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--ground);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background var(--quick);
+}
+
+.button:hover:not(:disabled) {
+  background: linear-gradient(var(--hover), var(--hover)) var(--ground);
+}
+
+.button:active:not(:disabled) {
+  background: linear-gradient(var(--pressed), var(--pressed)) var(--ground);
+}
+
+.button:disabled {
+  border-color: var(--line);
+  color: var(--ink-3);
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--ground);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 88%, var(--ground));
+}
+
+.button.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 78%, var(--ground));
+}
+
+.button.primary:disabled {
+  background: var(--pressed);
+  color: var(--ink-3);
+}
+
+.button.danger {
+  color: var(--alert);
+}
+
+/* The dot of the mark: this starts to listen. */
+.button .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: light-dark(#ffb22c, #c27400);
+}
+
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  transition: background var(--quick);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.icon-button:active:not(:disabled) {
+  background: var(--pressed);
+}
+
+.icon-button:disabled {
+  color: var(--ink-3);
+  opacity: 0.5;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--teal);
+  text-align: start;
+}
+
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link.danger {
+  color: var(--alert);
+}
+
+/* ---- Fields ----------------------------------------------------------- */
+
+input:not([type="checkbox"], [type="radio"]),
+select,
+textarea {
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--ground);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+input:not([type="checkbox"], [type="radio"]),
+select {
+  height: 30px;
+}
+
+input:not([type="checkbox"], [type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--teal);
+  outline: 1px solid var(--teal);
+  outline-offset: 0;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-3);
+}
+
+select {
+  appearance: none;
+  width: auto;
+  max-width: 300px;
+  padding-inline-end: 28px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--ink-2) 50%) right 14px center / 4.5px 4.5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--ink-2) 50%) right 9.5px center / 4.5px 4.5px no-repeat,
+    var(--ground);
+  text-overflow: ellipsis;
+}
+
+option {
+  background: var(--raised);
+}
+
+textarea {
+  display: block;
+  field-sizing: content;
+  min-height: 54px;
+  max-height: 320px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.switch {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+.track {
+  display: block;
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--line-strong);
+  transition: background var(--quick);
+}
+
+.track::after {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: light-dark(#fff, #c4ccc9);
+  transition: transform var(--quick);
+}
+
+.switch input:checked + .track {
+  background: var(--teal);
+}
+
+.switch input:checked + .track::after {
+  background: light-dark(#fff, #0d1513);
+  transform: translateX(14px);
+}
+
+.switch input:disabled + .track {
+  opacity: 0.5;
+}
+
+.switch input:focus-visible + .track {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.segmented button + button {
+  border-inline-start: 1px solid var(--line-strong);
+}
+
+.segmented button:hover {
+  background: var(--hover);
+}
+
+.segmented button[aria-checked="true"] {
+  background: var(--pressed);
+  color: var(--ink);
+}
+
+.segmented button:focus-visible {
+  outline-offset: -2px;
+}
+
+.search {
+  position: relative;
+  flex: 1;
+}
+
+.search .icon {
+  position: absolute;
+  inset: 7px auto auto 9px;
+  color: var(--ink-3);
+}
+
+.search input {
+  padding-inline-start: 31px;
+}
+
+.keys {
+  display: inline-flex;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+kbd {
+  display: inline-block;
+  padding: 2px 7px 3px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--ground);
+  font: 500 12px/1.25 var(--text);
+  white-space: nowrap;
+}
+
+.shortcut {
+  height: 30px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.shortcut:hover {
+  background: var(--hover);
+}
+
+.shortcut.recording {
+  padding-inline: 11px;
+  border-color: var(--live);
+  color: var(--live-text);
+  font-weight: 500;
+}
+
+/* ---- Tabs and menus --------------------------------------------------- */
+
+.tabs {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  position: relative;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.tabs button:hover {
+  color: var(--ink);
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--ink);
+}
+
+.tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--ink);
+}
+
+.tabs .count {
+  margin-inline-start: 6px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.menu {
+  position: fixed;
+  inset: auto;
+  min-width: 180px;
+  max-width: 400px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden auto;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  scrollbar-width: thin;
+}
+
+.menu button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 9px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  text-align: start;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+
+.menu .icon {
+  color: var(--ink-2);
+}
+
+.menu small {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu .danger,
+.menu .danger .icon {
+  color: var(--alert);
+}
+
+.menu hr {
+  height: 1px;
+  margin: 4px 8px;
+  border: 0;
+  background: var(--line);
+}
+
+/* ---- Rows: what it is, what it does, and its control ------------------- */
+
+.rows > .row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  min-height: 50px;
+  padding: 10px 0;
+}
+
+.row-text {
+  min-width: 0;
+}
+
+.row-text h3 {
+  font: 500 13px/1.45 var(--text);
+}
+
+.row-text p {
+  max-width: 58ch;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-wrap: pretty;
+}
+
+.row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-control input[type="url"] {
+  width: 260px;
+}
+
+.row-control input[type="text"] {
+  width: 180px;
+}
+
+/* ---- Small things ------------------------------------------------------ */
+
+progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--ink);
+  transition: width 200ms linear;
+}
+
+.lamp::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  vertical-align: 1px;
+}
+
+.lamp.good::before {
+  background: var(--teal);
+}
+
+.lamp.bad::before {
+  background: var(--alert);
+}
+
+.lamp.busy::before {
+  background: var(--live);
+  animation: wait 1s ease-in-out infinite alternate;
+}
+
+@keyframes wait {
+  to {
+    opacity: 0.25;
+  }
+}
+
+.tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.quiet {
+  color: var(--ink-2);
+}
+
+.facts {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.notice {
+  color: var(--live-text);
+}
+
+.problem {
+  color: var(--alert);
+}
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  max-width: 46ch;
+  padding: 28px 0;
+  color: var(--ink-2);
+}
+
+.empty h2 {
+  color: var(--ink);
+}
+
+.empty .button {
+  margin-top: 8px;
+}
+
+/* ---- Markdown: notes in a form of their own, and release notes ---------- */
+
+.markdown {
+  display: grid;
+  gap: 8px;
+  max-width: 74ch;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.markdown h3 {
+  margin-top: 8px;
+  font: 600 13.5px/1.5 var(--text);
+}
+
+.markdown ul {
+  display: grid;
+  gap: 5px;
+}
+
+.markdown li {
+  position: relative;
+  padding-inline-start: 16px;
+}
+
+.markdown li::before {
+  content: "";
+  position: absolute;
+  inset: 0.62em auto auto 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.markdown li.task::before {
+  inset-block-start: 0.36em;
+  inset-inline-start: 0;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 3px;
+  background: none;
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Above the page ---------------------------------------------------- */
+
+.toasts {
+  position: fixed;
+  inset: auto 0 20px;
+  z-index: 30;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: 560px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.toast.problem {
+  color: var(--alert);
+}
+
+dialog {
+  width: 380px;
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: light-dark(rgb(20 32 29 / 24%), rgb(0 0 0 / 50%));
+}
+
+dialog .buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+dialog label {
+  display: grid;
+  gap: 6px;
+}

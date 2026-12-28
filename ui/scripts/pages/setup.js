@@ -2,11 +2,11 @@
 // user says so.
 
 import { call } from "../bridge.js";
-import { fill, h, megabytes, row, segmented, toast, toggle } from "../dom.js";
+import { button, fill, h, megabytes, row, segmented, select, toast, toggle } from "../dom.js";
 import { LANGUAGES } from "../languages.js";
 import { saveConfig, state, watch } from "../store.js";
 
-export function firstRun(container, onReady) {
+export function firstRun(container, head, onReady) {
   const model = (id) => state.models.find((candidate) => candidate.id === id);
   const speechModels = () => state.models.filter((candidate) => candidate.role === "speech" && isAllowed(candidate));
   const languageModels = () => state.models.filter((candidate) => candidate.role === "language" && isAllowed(candidate));
@@ -20,13 +20,13 @@ export function firstRun(container, onReady) {
   let speakers = false;
   let spoken = state.config.speech.language;
 
-  const form = h("div", { class: "choices" });
+  const form = h("div", {});
   const foot = h("div", { class: "setup-foot" });
+  head({ title: "Get Bolo ready" });
   container.append(
     h(
       "section",
-      { class: "sheet setup" },
-      h("h1", {}, "Get Bolo ready"),
+      { class: "setup" },
       h(
         "p",
         { class: "lead" },
@@ -49,7 +49,7 @@ export function firstRun(container, onReady) {
       h(
         "span",
         {},
-        h("strong", {}, title, badge && h("em", {}, badge)),
+        h("strong", {}, title, badge && h("span", { class: "tag" }, badge)),
         h("span", {}, text),
         facts && h("small", {}, facts),
       ),
@@ -62,13 +62,13 @@ export function firstRun(container, onReady) {
       group,
       checked,
       title: candidate.name,
-      badge: candidate.id === suggested ? "suggested for this computer" : tooBig && "heavy for this computer",
+      badge: candidate.id === suggested ? "Suggested" : tooBig && "Heavy for this computer",
       text: candidate.summary,
       facts: [
-        candidate.installed ? "already here" : megabytes(candidate.bytes),
-        `about ${megabytes(candidate.memory_mb * 1e6)} of memory`,
+        candidate.installed ? "Already here" : megabytes(candidate.bytes),
+        `${megabytes(candidate.memory_mb * 1e6)} of memory`,
         candidate.license,
-      ].join(", "),
+      ].join(" · "),
       onChange,
     });
   }
@@ -126,18 +126,14 @@ export function firstRun(container, onReady) {
       hidden > 0 &&
         h(
           "button",
-          { type: "button", class: "link more", onClick: update(() => (showAll = true)) },
+          { type: "button", class: "link more-models", onClick: update(() => (showAll = true)) },
           `Show ${hidden} more in other sizes`,
         ),
       model(speech).takes_language &&
         row(
           "Language you speak",
           "Naming it is more reliable than letting the model find out.",
-          h(
-            "select",
-            { "aria-label": "Language you speak", onChange: (event) => (spoken = event.target.value) },
-            LANGUAGES.map(([code, name]) => h("option", { value: code, selected: code === spoken }, name)),
-          ),
+          select("Language you speak", LANGUAGES, spoken, (value) => (spoken = value)),
         ),
 
       h("h2", {}, "Fixing and rewriting"),
@@ -217,7 +213,7 @@ export function firstRun(container, onReady) {
           `${running.name}. ${megabytes(running.all_received)} of ${megabytes(running.all_total)} together`,
           running.bytes_per_second > 0 && `, about ${Math.max(1, Math.ceil(left / 60))} min left`,
         ),
-        h("button", { type: "button", class: "button", onClick: () => call("cancel_install") }, "Pause"),
+        button("Pause", () => call("cancel_install")),
       );
       return;
     }
@@ -227,11 +223,7 @@ export function firstRun(container, onReady) {
     const fits = !free || free > size + 5e8;
     fill(
       foot,
-      h(
-        "button",
-        { type: "button", class: "button primary", disabled: !fits, onClick: install },
-        size > 0 ? `Download ${megabytes(size)}` : "Start",
-      ),
+      button(size > 0 ? `Download ${megabytes(size)}` : "Start", install, { kind: "primary", disabled: !fits }),
       h(
         "p",
         { class: fits ? "quiet" : "notice" },

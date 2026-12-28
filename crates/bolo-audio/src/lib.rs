@@ -2,8 +2,10 @@
 //! files, and convert everything to the mono 16 kHz `f32` the speech engine
 //! expects.
 
+pub mod boost;
 pub mod capture;
 pub mod decode;
+pub mod playback;
 pub mod recorder;
 pub mod resample;
 

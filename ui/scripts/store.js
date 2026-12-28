@@ -8,6 +8,8 @@ export const state = {
   preview: "",
   last: null,
   install: null,
+  /** By how many decibels a quiet microphone was made louder the last time. */
+  boost: 0,
 };
 
 const listeners = new Map();
@@ -27,13 +29,32 @@ function changed(topic, detail) {
   }
 }
 
+export async function deleteEntry(id) {
+  await call("delete_entry", { id });
+  if (state.last?.id === id) {
+    state.last = null;
+  }
+  changed("history");
+}
+
 export async function load() {
   Object.assign(state, await call("snapshot"));
 }
 
 /** Save a changed copy of the settings. Problems are shown, and thrown so the
     caller can put its control back. */
-export async function saveConfig(change) {
+export function saveConfig(change) {
+  // Each edit starts with the last accepted config, not a stale snapshot from
+  // before another page saved. A failed write must not block future edits.
+  const write = pending.then(() => persist(change));
+  pending = write.catch(() => {});
+  return write;
+}
+
+let pending = Promise.resolve();
+export const configSaved = () => pending;
+
+async function persist(change) {
   const next = structuredClone(state.config);
   change(next);
   try {
@@ -66,11 +87,13 @@ export function listen() {
         state.dictation = update;
         if (update.stage === "recording") {
           state.preview = "";
+          state.boost = 0;
         }
         changed("dictation");
         break;
       case "level":
-        changed("level", update.level);
+        state.boost = update.boost;
+        changed("level", update);
         break;
       case "preview":
         state.preview = update.text;
@@ -109,6 +132,8 @@ export function listen() {
     changed("meeting");
   });
   on("meeting-level", (levels) => changed("meeting-level", levels));
+  on("microphone-test", (levels) => changed("microphone-test", levels));
+  on("microphone-test-ended", (id) => changed("microphone-test-ended", id));
   on("history", () => changed("history"));
   on("config", (config) => {
     state.config = config;

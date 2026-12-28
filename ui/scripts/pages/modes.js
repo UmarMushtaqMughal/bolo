@@ -1,6 +1,6 @@
 import { call } from "../bridge.js";
-import { confirmAction, debounce, fill, h, icon, iconButton, segmented, toast, toggle } from "../dom.js";
-import { saveConfig, state, watch } from "../store.js";
+import { button, confirmAction, fill, h, iconButton, openMenu, segmented, select, toast, toggle } from "../dom.js";
+import { configSaved, saveConfig, state, watch } from "../store.js";
 
 const KINDS = [
   ["raw", "Exact words"],
@@ -22,61 +22,101 @@ const SAMPLES = {
   markdown: "project plan first design the schema second write the api third test on staging",
   english: "mera laptop kal se on nahi ho raha pata nahi battery ka masla hai ya charger ka",
   edit: "is ko thora short kar do",
+  agent:
+    "login page pe jab password galat ho to error message nahi dikhta sirf page reload ho jata hai usko fix karo inline error dikhao aur api ko mat chherna aur ek test bhi likho",
 };
 
-export function render(container) {
-  let selected = state.config.active_mode;
-  const list = h("ul", { class: "mode-list" });
-  const editor = h("section", { class: "sheet editor" });
+/** What makes a mode what it is. Its name and its apps do not. */
+const ESSENCE = ["kind", "prompt", "examples", "context", "keep_language"];
 
-  container.append(
-    h(
-      "div",
-      { class: "page-head" },
-      h("h1", {}, "Modes"),
-      h(
-        "div",
-        { class: "page-actions" },
-        h("button", { type: "button", class: "button", onClick: add }, icon("plus", 16), "New mode"),
-      ),
-    ),
-    h("div", { class: "split" }, list, editor),
-  );
+export function render(container, { head }) {
+  let selected = state.config.active_mode;
+  /** The modes as they came with Bolo, by id. */
+  const originals = new Map();
+  const list = h("ul", { class: "mode-list" });
+  const editor = h("section", { class: "editor" });
+
+  head({ title: "Modes", actions: [button("New mode", add, { symbol: "plus" })] });
+  container.append(list, editor);
 
   const mode = () => state.config.modes.find((candidate) => candidate.id === selected);
+  const isActive = () => selected === state.config.active_mode;
 
-  function change(edit) {
-    return saveConfig((config) => edit(config.modes.find((candidate) => candidate.id === selected), config));
+  function isChanged(item) {
+    const original = originals.get(item.id);
+    return Boolean(original) && ESSENCE.some((field) => JSON.stringify(item[field]) !== JSON.stringify(original[field]));
   }
-  const save = debounce((edit) => change(edit).then(drawList).catch(() => {}), 500);
 
+  function change(edit, id = selected) {
+    return saveConfig((config) => {
+      const item = config.modes.find((candidate) => candidate.id === id);
+      if (item) {
+        edit(item, config);
+      }
+    });
+  }
+
+  // Collect all fields, not just the last keystroke. Capture the mode ID at
+  // edit time so a rapid switch cannot apply a pending prompt to another mode.
+  const edits = new Map();
+  let timer;
+  function stage(id, field, value) {
+    if (!edits.has(id)) {
+      edits.set(id, {});
+    }
+    edits.get(id)[field] = value;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 450);
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    for (const [id, patch] of edits) {
+      change((item) => Object.assign(item, patch), id).catch(() => {});
+    }
+    edits.clear();
+    return configSaved();
+  }
+
+  // Keep the buttons in place while saving, so a blur before a click does
+  // not detach the button the user is trying to press.
   function drawList() {
-    fill(
-      list,
-      ...state.config.modes.map((item) =>
-        h(
-          "li",
-          {},
+    const items = state.config.modes;
+    const rows = [...list.children];
+    if (items.length !== rows.length || items.some((item, index) => rows[index].dataset.mode !== item.id)) {
+      fill(
+        list,
+        items.map(({ id }) =>
           h(
-            "button",
-            {
+            "li",
+            { dataset: { mode: id } },
+            h("button", {
               type: "button",
-              "aria-current": item.id === selected ? "true" : undefined,
-              onClick: () => {
-                selected = item.id;
+              onClick: async () => {
+                await flush();
+                selected = id;
                 drawList();
                 drawEditor();
               },
-            },
-            h("strong", {}, item.name, item.id === state.config.active_mode && h("em", {}, "in use")),
-            h("span", {}, item.description),
+            }),
           ),
         ),
-      ),
-    );
+      );
+    }
+    items.forEach((item, index) => {
+      const pick = list.children[index].firstElementChild;
+      pick.setAttribute("aria-current", String(item.id === selected));
+      fill(
+        pick,
+        h("span", { dir: "auto" }, item.name),
+        item.id === state.config.active_mode && h("span", { class: "in-use" }, "In use"),
+      );
+    });
+    drawState();
   }
 
   async function add() {
+    await flush();
     const id = `custom-${Date.now().toString(36)}`;
     await saveConfig((config) => {
       config.modes.push({
@@ -93,8 +133,50 @@ export function render(container) {
     });
     selected = id;
     drawList();
-    drawEditor();
+    await drawEditor();
     editor.querySelector("input")?.select();
+  }
+
+  const stateLine = h("p", { class: "mode-state" });
+
+  /** Whether a mode still does what its name says. It is easy to change one by
+      accident, and hard to find out why it behaves differently. */
+  function drawState() {
+    const current = mode();
+    if (!current) {
+      return;
+    }
+    fill(
+      stateLine,
+      isChanged(current) && [
+        h("span", {}, "You have changed this mode. "),
+        h("button", { type: "button", class: "link", onClick: reset }, "Put the original back"),
+      ],
+    );
+  }
+
+  async function reset() {
+    await flush();
+    const original = originals.get(selected);
+    if (await confirmAction(`Put "${original.name}" back to how it came with Bolo?`, "Put back")) {
+      await change((item) => Object.assign(item, original, { apps: item.apps }));
+      drawEditor();
+    }
+  }
+
+  async function remove() {
+    await flush();
+    if (await confirmAction(`Delete the mode "${mode().name}"?`, "Delete")) {
+      await saveConfig((config) => {
+        config.modes = config.modes.filter((item) => item.id !== selected);
+        if (config.active_mode === selected) {
+          config.active_mode = config.modes[0].id;
+        }
+      });
+      selected = state.config.active_mode;
+      drawList();
+      drawEditor();
+    }
   }
 
   async function drawEditor() {
@@ -104,53 +186,52 @@ export function render(container) {
       drawEditor();
       return;
     }
-    const original = await call("default_mode", { id: current.id });
+    if (!originals.has(current.id)) {
+      originals.set(current.id, await call("default_mode", { id: current.id }));
+      if (selected !== current.id) {
+        return;
+      }
+    }
     const isRaw = current.kind === "raw";
-
+    const save = (field, value) => stage(current.id, field, value);
     const field = (label, control, hint) =>
       h("label", { class: "field" }, h("span", {}, label), control, hint && h("small", {}, hint));
 
-    const kindText = h("p", { class: "quiet" }, KIND_TEXT[current.kind]);
     fill(
       editor,
       h(
         "div",
-        { class: "sheet-head" },
+        { class: "editor-head" },
         h("input", {
           class: "title-input",
           type: "text",
           value: current.name,
           "aria-label": "Name",
           maxLength: 40,
-          onInput: (event) => save((item) => (item.name = event.target.value.trim() || "Untitled")),
+          dir: "auto",
+          onInput: (event) => save("name", event.target.value.trim() || "Untitled"),
         }),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            disabled: current.id === state.config.active_mode,
-            onClick: () => change((_, config) => (config.active_mode = selected)).then(() => {
-              drawList();
-              drawEditor();
-            }),
+        button(
+          isActive() ? "In use" : "Use this mode",
+          async () => {
+            await flush();
+            await change((item, config) => (config.active_mode = item.id), current.id);
+            drawEditor();
           },
-          current.id === state.config.active_mode ? "In use" : "Use this mode",
+          { disabled: isActive(), kind: isActive() ? "" : "primary" },
         ),
+        state.config.modes.length > 1 &&
+          iconButton("more", "More", (event) =>
+            openMenu(event.currentTarget, [{ label: "Delete this mode", symbol: "trash", danger: true, action: remove }], { end: true }),
+          ),
       ),
-      field(
-        "Description",
-        h("input", {
-          type: "text",
-          value: current.description,
-          onInput: (event) => save((item) => (item.description = event.target.value)),
-        }),
-      ),
+      stateLine,
       h(
         "div",
         { class: "field" },
         h("span", {}, "What it does"),
-        segmented("What it does", KINDS, current.kind, (kind) => {
+        segmented("What it does", KINDS, current.kind, async (kind) => {
+          await flush();
           change((item) => {
             item.kind = kind;
             if (kind !== "raw" && !item.prompt) {
@@ -158,17 +239,8 @@ export function render(container) {
             }
           }).then(drawEditor);
         }),
-        kindText,
+        h("small", {}, KIND_TEXT[current.kind]),
       ),
-      current.kind === "rewrite" &&
-        h(
-          "div",
-          { class: "field inline" },
-          h("span", {}, "Write in the language I spoke"),
-          toggle("Write in the language I spoke", current.keep_language, (value) =>
-            change((item) => (item.keep_language = value)).catch(drawEditor),
-          ),
-        ),
       !isRaw &&
         field(
           "Instructions for the language model",
@@ -176,97 +248,86 @@ export function render(container) {
             class: "long",
             value: current.prompt,
             spellcheck: false,
-            onInput: (event) => save((item) => (item.prompt = event.target.value)),
+            onInput: (event) => save("prompt", event.target.value),
           }),
         ),
       !isRaw && examples(current),
-      !isRaw &&
-        field(
-          "Also give it",
-          h(
-            "select",
-            {
-              onChange: (event) => change((item) => (item.context = event.target.value)),
-            },
-            [
-              ["none", "Nothing else"],
-              ["selection", "The text selected in the app"],
-              ["clipboard", "The text on the clipboard"],
-            ].map(([value, label]) => h("option", { value, selected: value === current.context }, label)),
+      h(
+        "details",
+        { class: "fold" },
+        h("summary", {}, "Description, context and apps"),
+        h(
+          "div",
+          { class: "fold-body" },
+          field(
+            "Description",
+            h("input", {
+              type: "text",
+              value: current.description,
+              onInput: (event) => save("description", event.target.value),
+            }),
           ),
+          !isRaw &&
+            field(
+              "Also give the language model",
+              select(
+                "Also give the language model",
+                [
+                  ["none", "Nothing else"],
+                  ["selection", "The text selected in the app"],
+                  ["clipboard", "The text on the clipboard"],
+                ],
+                current.context,
+                (value) => change((item) => (item.context = value)),
+              ),
+            ),
+          field(
+            "Switch to this mode in these apps",
+            h("input", {
+              type: "text",
+              value: current.apps.join(", "),
+              placeholder: current.id === "agent" ? "cursor.exe, windowsterminal.exe" : "slack.exe, teams.exe",
+              onInput: (event) =>
+                save("apps", event.target.value.split(",").map((name) => name.trim()).filter(Boolean)),
+            }),
+            "Program names, separated by commas.",
+          ),
+          current.kind === "rewrite" &&
+            h(
+              "div",
+              { class: "field inline" },
+              h("span", {}, "Write in the language I spoke"),
+              toggle("Write in the language I spoke", current.keep_language, (value) =>
+                change((item) => (item.keep_language = value)).catch(drawEditor),
+              ),
+            ),
         ),
-      field(
-        "Switch to this mode in these apps",
-        h("input", {
-          type: "text",
-          value: current.apps.join(", "),
-          placeholder: "slack.exe, teams.exe",
-          onInput: (event) =>
-            save((item) => (item.apps = event.target.value.split(",").map((name) => name.trim()).filter(Boolean))),
-        }),
-        "Program names, separated by commas.",
       ),
       !isRaw && trial(current),
-      h(
-        "div",
-        { class: "editor-foot" },
-        original &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: "link",
-              onClick: async () => {
-                if (await confirmAction(`Put "${original.name}" back to how it came with Bolo?`, "Reset")) {
-                  await change((item) => Object.assign(item, original));
-                  drawList();
-                  drawEditor();
-                }
-              },
-            },
-            "Reset to original",
-          ),
-        state.config.modes.length > 1 &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: "link danger",
-              onClick: async () => {
-                if (await confirmAction(`Delete the mode "${mode().name}"?`, "Delete")) {
-                  await saveConfig((config) => {
-                    config.modes = config.modes.filter((item) => item.id !== selected);
-                    if (config.active_mode === selected) {
-                      config.active_mode = config.modes[0].id;
-                    }
-                  });
-                  selected = state.config.active_mode;
-                  drawList();
-                  drawEditor();
-                }
-              },
-            },
-            "Delete mode",
-          ),
-      ),
     );
+    drawState();
   }
 
   function examples(current) {
     const box = h("div", { class: "examples" });
-    const update = debounce(() => {
+    const count = h("span", { class: "count" }, current.examples.length);
+    const update = () => {
       const pairs = [...box.querySelectorAll(".example")].map((pair) => {
         const [spoken, written] = pair.querySelectorAll("textarea");
         return { spoken: spoken.value, written: written.value };
       });
-      change((item) => (item.examples = pairs.filter((pair) => pair.spoken.trim() && pair.written.trim()))).catch(() => {});
-    }, 700);
+      const kept = pairs.filter((pair) => pair.spoken.trim() && pair.written.trim());
+      count.textContent = kept.length;
+      stage(current.id, "examples", kept);
+    };
     const pair = (example) => {
+      const side = (label, value) =>
+        h("label", { class: "field" }, h("small", {}, label), h("textarea", { rows: 2, value, dir: "auto", spellcheck: false, onInput: update }));
       const element = h(
         "div",
         { class: "example" },
-        h("textarea", { rows: 2, value: example.spoken, placeholder: "What you say", "aria-label": "What you say", onInput: update }),
-        h("textarea", { rows: 2, value: example.written, placeholder: "What should come out", "aria-label": "What should come out", onInput: update }),
+        side("You say", example.spoken),
+        side("You get", example.written),
         iconButton("close", "Remove example", () => {
           element.remove();
           update();
@@ -276,15 +337,15 @@ export function render(container) {
     };
     box.append(...current.examples.map(pair));
     return h(
-      "div",
-      { class: "field" },
-      h("span", {}, "Examples"),
-      h("small", {}, "Two or three good examples teach a small model more than long instructions."),
-      box,
+      "details",
+      { class: "fold" },
+      h("summary", {}, "Examples ", count),
       h(
-        "button",
-        { type: "button", class: "link", onClick: () => box.append(pair({ spoken: "", written: "" })) },
-        "Add an example",
+        "div",
+        { class: "fold-body" },
+        h("small", {}, "Two or three good examples teach a small model more than long instructions."),
+        box,
+        button("Add an example", () => box.append(pair({ spoken: "", written: "" })), { symbol: "plus" }),
       ),
     );
   }
@@ -295,37 +356,37 @@ export function render(container) {
       value: SAMPLES[current.id] ?? "kal ki meeting 3 baje hai please sab ko bata dena",
       "aria-label": "Text to try",
       spellcheck: false,
+      dir: "auto",
     });
     const output = h("div", { class: "trial-output" });
-    const run = h(
-      "button",
-      {
-        type: "button",
-        class: "button",
-        onClick: async () => {
-          run.disabled = true;
-          fill(output, h("p", { class: "quiet" }, "Working…"));
-          const context = current.context === "none" ? null : "Assalam o alaikum, main kal subah das baje tak office pohanch jaunga, phir hum report dekh lein ge.";
-          try {
-            const result = await call("try_mode", { mode: mode(), text: input.value, context });
-            fill(
-              output,
-              h("p", { class: "spoken", dir: "auto" }, result.text),
-              h("p", { class: result.notice ? "notice" : "quiet" }, result.notice ?? `${(result.rewrite_ms / 1000).toFixed(1)} s`),
-            );
-          } catch (problem) {
-            fill(output);
-            toast(String(problem), "problem");
-          }
-          run.disabled = false;
-        },
-      },
-      "Try it",
-    );
-    return h("div", { class: "field trial" }, h("span", {}, "Try it"), input, run, output);
+    const run = button("Run", async () => {
+      run.disabled = true;
+      await flush();
+      const saved = state.config.modes.find((candidate) => candidate.id === current.id);
+      fill(output, h("p", { class: "quiet" }, "Working…"));
+      const context =
+        saved.context === "none" ? null : "Assalam o alaikum, main kal subah das baje tak office pohanch jaunga, phir hum report dekh lein ge.";
+      try {
+        const result = await call("try_mode", { mode: saved, text: input.value, context });
+        fill(
+          output,
+          h("p", { class: "reading", dir: "auto" }, result.text),
+          h("p", { class: result.notice ? "notice" : "facts" }, result.notice || `Ready in ${(result.rewrite_ms / 1000).toFixed(1)} s`),
+        );
+      } catch (problem) {
+        fill(output);
+        toast(String(problem), "problem");
+      }
+      run.disabled = false;
+    });
+    return h("section", { class: "trial" }, h("div", { class: "trial-head" }, h("h2", {}, "Try it"), run), input, output);
   }
 
   drawList();
   drawEditor();
-  return watch("config", drawList);
+  const stopWatching = watch("config", drawList);
+  return () => {
+    stopWatching();
+    flush();
+  };
 }

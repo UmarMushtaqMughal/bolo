@@ -1,54 +1,87 @@
 import { call } from "../bridge.js";
-import { fill, h, icon, iconButton } from "../dom.js";
+import { button, day, fill, h, iconButton, length, time } from "../dom.js";
 import { state, watch } from "../store.js";
+import { showTranscript } from "./transcript.js";
 
-export function render(container, { open }) {
+const MOST = 200;
+const TEXT = { waiting: "Waiting", done: "Done", cancelled: "Cancelled" };
+
+export function render(container, { open, detail, head }) {
+  if (detail) {
+    const { id, from } = typeof detail === "object" ? detail : { id: detail, from: "files" };
+    return showTranscript(container, id, { head, onBack: () => open(from) });
+  }
+
   const jobs = h("div", { class: "jobs" });
-  const clear = h("button", { type: "button", class: "link", onClick: () => call("clear_jobs") }, "Clear finished");
+  const list = h("div", { class: "files" });
+  const clear = button("Clear finished", () => call("clear_jobs"));
+  let entries = null;
 
-  container.append(
-    h("div", { class: "page-head" }, h("h1", {}, "Files")),
-    h(
-      "section",
-      { class: "sheet drop" },
-      icon("files", 34),
-      h("p", { class: "lead" }, "Drop recordings here"),
-      h("p", { class: "quiet" }, "Audio or video, one or many. WhatsApp voice notes work as they are."),
-      h("button", { type: "button", class: "button primary", onClick: () => call("pick_files") }, "Choose files"),
-    ),
-    h("div", { class: "jobs-head" }, clear),
-    jobs,
-  );
+  head({ title: "Files", actions: [clear, button("Choose files", () => call("pick_files"), { kind: "primary" })] });
+  container.append(jobs, list);
 
-  const TEXT = { waiting: "Waiting", done: "Done", cancelled: "Cancelled" };
+  function job(item) {
+    const isActive = ["waiting", "running"].includes(item.state);
+    return h(
+      "article",
+      { class: `job ${item.state}` },
+      h(
+        "div",
+        { class: "job-text" },
+        h("strong", { title: item.path }, item.name),
+        h("span", { class: item.state === "failed" ? "problem" : "quiet", dir: "auto" }, item.message || TEXT[item.state] || ""),
+        item.state === "running" && h("progress", { max: 1, value: item.progress || undefined, "aria-label": item.name }),
+      ),
+      item.state === "running" && h("span", { class: "share" }, `${Math.round(item.progress * 100)}%`),
+      isActive && iconButton("close", "Cancel", () => call("cancel_job", { id: item.id })),
+      ["failed", "cancelled"].includes(item.state) && iconButton("retry", "Try again", () => call("retry_job", { id: item.id })),
+      item.state === "done" && button("Open", () => open("files", item.entry_id)),
+    );
+  }
 
   function draw() {
-    clear.hidden = !state.jobs.some((job) => !["waiting", "running"].includes(job.state));
+    clear.hidden = !state.jobs.some((item) => !["waiting", "running"].includes(item.state));
+    fill(jobs, [...state.jobs].reverse().map(job));
+    drawList();
+  }
+
+  function drawList() {
+    if (!entries) {
+      return;
+    }
+    // What was just transcribed is above already.
+    const shown = new Set(state.jobs.map((item) => item.entry_id));
+    const rest = entries.filter((entry) => !shown.has(entry.id));
     fill(
-      jobs,
-      ...[...state.jobs].reverse().map((job) =>
+      list,
+      entries.length === 0 &&
+        state.jobs.length === 0 &&
         h(
-          "article",
-          { class: `job ${job.state}` },
-          h(
-            "div",
-            { class: "job-text" },
-            h("strong", { title: job.path }, job.name),
-            job.state === "running" && h("progress", { max: 1, value: job.progress || undefined, "aria-label": job.name }),
-            h("p", { dir: "auto" }, job.message || TEXT[job.state] || ""),
-          ),
-          job.state === "running" && h("span", { class: "share" }, `${Math.round(job.progress * 100)}%`),
-          ["waiting", "running"].includes(job.state) &&
-            iconButton("close", "Cancel", () => call("cancel_job", { id: job.id })),
-          ["failed", "cancelled"].includes(job.state) &&
-            iconButton("retry", "Try again", () => call("retry_job", { id: job.id })),
-          job.state === "done" &&
-            h("button", { type: "button", class: "button", onClick: () => open("history", job.entry_id) }, "Open"),
+          "div",
+          { class: "empty" },
+          h("h2", {}, "Turn recordings into text"),
+          h("p", {}, "Drop audio or video files anywhere on this window, or choose them. WhatsApp voice notes work as they are."),
+          button("Choose files", () => call("pick_files")),
+        ),
+      rest.map((entry) =>
+        h(
+          "button",
+          { type: "button", class: "file", onClick: () => open("files", entry.id) },
+          h("strong", { dir: "auto" }, entry.title),
+          h("span", { class: "file-text", dir: "auto" }, entry.final_text || "(nothing was said)"),
+          h("span", { class: "facts" }, `${day(entry.created_ms)}, ${time(entry.created_ms)} · ${length(entry.duration_ms)}`),
         ),
       ),
     );
   }
 
+  async function load() {
+    entries = await call("list_history", { search: "", kind: "file", limit: MOST, offset: 0 });
+    drawList();
+  }
+
   draw();
-  return watch("jobs", draw);
+  load();
+  const stops = [watch("jobs", draw), watch("history", load)];
+  return () => stops.forEach((stop) => stop());
 }

@@ -1,5 +1,5 @@
 //! What shows above the other windows that Bolo listens and works. The user
-//! chooses one of two designs, and only that one is ever seen: the orb, which is
+//! chooses one of two designs, and only that one is ever seen: the bar, which is
 //! a page like Bolo's own window, or the mini, which Bolo draws itself. Where it
 //! cannot do that yet, the page shows the mini as well.
 
@@ -18,10 +18,10 @@ use crate::state::{lock, AppState};
 use crate::windows;
 
 const PAGE: &str = "overlay";
-/// Room for the orb, its glow and two lines of text. Empty parts are invisible
-/// and let clicks through.
-const SIZE: (f64, f64) = (460.0, 184.0);
-/// The orb needs this long to leave; see overlay.css.
+/// Room for the bar, a message of a few lines and the shadow. Empty parts are
+/// invisible and let clicks through.
+const SIZE: (f64, f64) = (460.0, 140.0);
+/// The bar needs this long to leave; see overlay.css.
 const LEAVE: Duration = Duration::from_millis(260);
 /// The text is in place already, so it gets out of the way.
 const DONE: Duration = Duration::from_millis(420);

@@ -1,17 +1,16 @@
+// The models, as a page of the settings.
+
 import { call } from "../bridge.js";
-import { confirmAction, fill, h, iconButton, megabytes, toast } from "../dom.js";
+import { button, confirmAction, fill, h, iconButton, megabytes, toast } from "../dom.js";
 import { saveConfig, state, watch } from "../store.js";
 
 const GROUPS = [
   ["speech", "Speech", "Turns your voice into words. One is used at a time."],
   ["language", "Language", "Fixes and rewrites the words. Optional."],
-  ["speakers", "Speakers", "Tells people in a meeting apart. Optional."],
+  ["speakers", "Voices", "Tells people in a meeting apart. Optional."],
 ];
 
-export function render(container) {
-  const list = h("div", {});
-  container.append(h("div", { class: "page-head" }, h("h1", {}, "Models")), list);
-
+export function renderModels(container) {
   function inUse(model) {
     if (model.role === "speech") {
       return state.speech.model === model.name || state.config.speech.model === model.id;
@@ -51,77 +50,56 @@ export function render(container) {
   function actions(model) {
     const install = state.install;
     if (install?.wanted === model.id) {
-      return h(
-        "div",
-        { class: "model-action" },
+      return [
         h("progress", { max: install.total, value: install.received, "aria-label": `Downloading ${model.name}` }),
-        h("button", { type: "button", class: "button", onClick: () => call("cancel_install") }, "Pause"),
-      );
+        button("Pause", () => call("cancel_install")),
+      ];
     }
     if (!model.installed) {
-      return h(
-        "div",
-        { class: "model-action" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            disabled: Boolean(install),
-            onClick: () => call("install_models", { ids: [model.id] }).catch((problem) => toast(String(problem), "problem")),
-          },
-          `Download ${megabytes(model.missing)}`,
-        ),
+      return button(
+        `Download ${megabytes(model.missing)}`,
+        () => call("install_models", { ids: [model.id] }).catch((problem) => toast(String(problem), "problem")),
+        { disabled: Boolean(install) },
       );
     }
-    return h(
-      "div",
-      { class: "model-action" },
-      inUse(model)
-        ? h("span", { class: "in-use" }, "In use")
-        : h("button", { type: "button", class: "button", onClick: () => use(model) }, "Use"),
+    return [
+      inUse(model) ? h("span", { class: "in-use" }, "In use") : button("Use", () => use(model)),
       iconButton("trash", `Delete ${model.name}`, () => remove(model)),
-    );
+    ];
   }
 
   function draw() {
     fill(
-      list,
-      ...GROUPS.map(([role, title, text]) =>
+      container,
+      GROUPS.map(([role, title, text]) => [
+        h("h2", { class: "group" }, title),
+        h("p", { class: "quiet" }, text),
         h(
           "section",
-          { class: "sheet" },
-          h("h2", {}, title),
-          h("p", { class: "quiet" }, text),
+          { class: "rows" },
           state.models
             .filter((model) => model.role === role)
+            // What is here already comes first.
+            .sort((a, b) => b.installed - a.installed)
             .map((model) =>
               h(
                 "article",
-                { class: "model" },
+                { class: "row model" },
                 h(
                   "div",
-                  {},
-                  h("h3", {}, model.name, model.recommended && h("em", {}, "suggested for this computer")),
+                  { class: "row-text" },
+                  h("h3", {}, model.name, model.recommended && h("span", { class: "tag" }, "Suggested")),
                   h("p", {}, model.summary),
-                  h(
-                    "p",
-                    { class: "model-facts" },
-                    [model.languages, `${megabytes(model.bytes)} download`, `uses about ${megabytes(model.memory_mb * 1e6)} of memory`]
-                      .filter(Boolean)
-                      .join(", "),
-                    h("br"),
-                    `Licence: ${model.license}`,
-                  ),
+                  h("p", { class: "facts" }, [megabytes(model.bytes), `${megabytes(model.memory_mb * 1e6)} of memory`, model.license].join(" · ")),
                 ),
-                actions(model),
+                h("div", { class: "row-control" }, actions(model)),
               ),
             ),
         ),
-      ),
+      ]),
       h(
         "p",
-        { class: "quiet foot" },
+        { class: "facts foot" },
         "Models come from Hugging Face and are checked against their published checksums. Bolo uses the internet only for them and to look for new versions of itself.",
       ),
     );

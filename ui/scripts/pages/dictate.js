@@ -1,93 +1,156 @@
 import { call } from "../bridge.js";
-import { fill, h, icon, length, megabytes, toast } from "../dom.js";
-import { createMark } from "../mark.js";
+import { button, clock, fill, h, icon, length, megabytes, openMenu, program } from "../dom.js";
+import { copy, entryList, exportButton } from "../entries.js";
 import { shortcutButton } from "../shortcut.js";
 import { restartAsAdministrator, saveConfig, state, watch } from "../store.js";
+import { createWave } from "../wave.js";
 import { firstRun } from "./setup.js";
 
-const MARKS = { recording: "listening", transcribing: "working", rewriting: "working", failed: "problem" };
 const BUSY = ["starting", "recording", "transcribing", "rewriting"];
+const RECENT = 12;
+/** Less is not worth mentioning. */
+const NOTICEABLE_DB = 3;
 
-export function render(container, { open }) {
+export function render(container, { open, head }) {
   const needsSetup = !state.models.some((model) => model.role === "speech" && model.installed);
   if (needsSetup && !state.config.speech.model.includes(".")) {
-    return firstRun(container, () => open("dictate"));
+    return firstRun(container, head, () => open("dictate"));
   }
+  head({ title: "Dictate" });
 
-  const mark = createMark(168);
-  const headline = h("h1", { class: "headline" });
-  const detail = h("p", { class: "detail", dir: "auto" });
-  const button = h(
-    "button",
-    { type: "button", class: "speak", "aria-label": "Start or stop dictation", onClick: () => call("toggle_dictation") },
-    mark.element,
+  const title = h("h2", {});
+  const text = h("p", { dir: "auto" });
+  const seconds = h("time", {});
+  const start = button("", () => call("toggle_dictation"), { kind: "primary" });
+  const canvas = h("canvas", { "aria-hidden": "true" });
+  const slots = h("div", { class: "slots" });
+  const panel = h(
+    "section",
+    { class: "recorder" },
+    h("div", { class: "recorder-head" }, h("div", { class: "recorder-text" }, title, text), seconds, start),
+    canvas,
+    slots,
   );
-  const modes = h("div", { class: "chips", role: "radiogroup", "aria-label": "Mode" });
-  const notes = h("div", { class: "hints" });
+  const hints = h("div", { class: "hints" });
   const arriving = h("p", {});
-  const result = h("section", { class: "sheet result" });
-  const summary = h("p", { class: "summary" });
-
+  const sum = h("p", { class: "facts" });
+  const latest = h("section", { class: "latest", hidden: true, "aria-label": "Latest dictation" });
+  const recent = entryList({ open, from: "dictate" });
   container.append(
-    h("section", { class: "hero" }, h("div", { class: "hero-text" }, headline, detail, modes), button),
-    notes,
-    result,
-    summary,
+    panel,
+    hints,
+    latest,
+    h("section", { class: "recent" }, recent.element, h("div", { class: "recent-foot" }, sum)),
   );
+
+  const wave = createWave(canvas);
+  const boostText = h("strong", {});
+  let microphones = [];
 
   function drawStage() {
     const { stage, message, hands_free: handsFree } = state.dictation;
-    mark.setState(MARKS[stage] ?? "idle");
-    button.classList.toggle("live", stage === "recording");
-    const hold = state.config.hotkeys.behavior !== "toggle";
+    const isLive = stage === "recording" || stage === "starting";
+    const holds = state.config.hotkeys.behavior !== "toggle";
+    panel.dataset.stage = stage;
+    fill(start, isLive ? [icon("stop", 14), "Stop"] : [h("span", { class: "dot" }), "Record"]);
+    start.disabled = stage === "transcribing" || stage === "rewriting";
+    if (stage === "recording") {
+      wave.listen();
+    } else if (stage === "transcribing" || stage === "rewriting") {
+      wave.work();
+    } else {
+      wave.rest();
+    }
     switch (stage) {
       case "starting":
-        fill(headline, "Opening the microphone");
-        detail.textContent = "";
+        seconds.textContent = "";
+        fill(title, "Opening the microphone");
+        text.textContent = "";
         break;
       case "recording":
-        fill(headline, "Listening");
-        detail.textContent =
-          state.preview || (handsFree ? "Press the shortcut again when you are done." : "Let go when you are done.");
+        fill(title, "Listening");
+        text.textContent = state.preview || (handsFree ? "Press the key again when you are done." : "Let go when you are done.");
         break;
       case "transcribing":
-        fill(headline, "Writing it down");
-        detail.textContent = message || state.preview;
+        fill(title, "Writing it down");
+        text.textContent = message || state.preview;
         break;
       case "rewriting":
-        fill(headline, "Polishing");
-        detail.textContent = state.preview;
+        fill(title, state.dictation.mode ? `Rewriting: ${state.dictation.mode}` : "Rewriting");
+        text.textContent = state.preview;
         break;
       case "failed":
-        fill(headline, "That did not work");
-        detail.textContent = message;
+        fill(title, "That did not work");
+        text.textContent = message;
         break;
       default:
-        fill(headline, hold ? "Hold " : "Press ", shortcutButton("dictate"), " and speak");
-        detail.textContent =
-          stage === "dismissed" && message
-            ? message
-            : "Roman Urdu, English, or both at once. The text appears wherever your cursor is.";
+        seconds.textContent = "";
+        fill(title, holds ? "Hold" : "Press", shortcutButton("dictate"), "and speak");
+        text.textContent = (stage === "dismissed" && message) || "The text appears at your cursor, in any app.";
     }
   }
 
-  function drawModes() {
-    fill(
-      modes,
-      ...state.config.modes.map((mode) =>
-        h(
-          "button",
-          {
-            type: "button",
-            role: "radio",
-            "aria-checked": String(mode.id === state.config.active_mode),
-            title: mode.description,
-            onClick: () => saveConfig((config) => (config.active_mode = mode.id)).catch(() => {}),
-          },
-          mode.name,
-        ),
-      ),
+  function slot(label, value, onClick, hasMenu = true) {
+    return h(
+      "button",
+      { type: "button", class: "slot", "aria-haspopup": hasMenu ? "menu" : undefined, onClick: (event) => onClick(event.currentTarget) },
+      h("span", {}, label),
+      value,
+      hasMenu && icon("down", 14),
     );
+  }
+
+  function chooseMode(anchor) {
+    const { modes, active_mode: active } = state.config;
+    openMenu(
+      anchor,
+      [
+        ...modes.map((mode) => ({
+          label: mode.name,
+          title: mode.description,
+          chosen: mode.id === active,
+          action: () => saveConfig((config) => (config.active_mode = mode.id)).catch(() => {}),
+        })),
+        null,
+        { label: "Edit modes", chosen: false, action: () => open("modes") },
+      ],
+      { label: "Mode" },
+    );
+  }
+
+  function chooseMicrophone(anchor) {
+    const { microphone } = state.config.audio;
+    const standard = microphones.find((device) => device.is_default);
+    const choose = (id) => () => saveConfig((config) => (config.audio.microphone = id)).catch(() => {});
+    openMenu(
+      anchor,
+      [
+        { label: "System default", detail: standard?.name, chosen: !microphone, action: choose(null) },
+        ...microphones.map((device) => ({ label: device.name, chosen: device.id === microphone, action: choose(device.id) })),
+        null,
+        { label: "Test the microphone", chosen: false, action: () => open("settings", "microphone") },
+      ],
+      { label: "Microphone" },
+    );
+  }
+
+  function drawSlots() {
+    const { modes, active_mode: active, audio } = state.config;
+    const device = microphones.find((other) => (audio.microphone ? other.id === audio.microphone : other.is_default));
+    fill(
+      slots,
+      slot("Mode", h("strong", {}, modes.find((mode) => mode.id === active)?.name ?? ""), chooseMode),
+      slot("Microphone", h("strong", {}, device?.name ?? "System default"), chooseMicrophone),
+      slot("Boost", boostText, () => open("settings", "microphone"), false),
+    );
+    drawBoost();
+  }
+
+  function drawBoost() {
+    const { boost } = state;
+    const isBoosted = state.dictation.stage === "recording" && state.config.audio.boost && boost >= NOTICEABLE_DB;
+    boostText.classList.toggle("boosted", isBoosted);
+    boostText.textContent = !state.config.audio.boost ? "Off" : isBoosted ? `+${Math.round(boost)} dB` : "Auto";
   }
 
   function drawArriving() {
@@ -102,126 +165,124 @@ export function render(container, { open }) {
   }
 
   /** Why something does not work, or not as fast as usual. */
-  function drawNotes() {
-    const program = state.out_of_reach;
+  function drawHints() {
+    const blocked = state.out_of_reach;
     drawArriving();
     fill(
-      notes,
+      hints,
       state.install && arriving,
-      program &&
+      blocked &&
         h(
           "p",
           {},
-          `The key does nothing while ${program} is in front, because ${program} runs as administrator. `,
+          `The key does nothing while ${blocked} is in front, because ${blocked} runs as administrator. `,
           h("button", { type: "button", class: "link", onClick: restartAsAdministrator }, "Restart Bolo as administrator"),
         ),
       state.speech.notice && h("p", {}, state.speech.notice),
     );
   }
 
-  function drawResult() {
-    const entry = state.last;
+  function drawLatest(entry, raw = false) {
+    latest.hidden = !entry;
     if (!entry) {
-      fill(result, h("p", { class: "quiet" }, "Your last dictation will be shown here."));
+      fill(latest);
       return;
     }
-    const text = h("p", { class: "spoken", dir: "auto" }, entry.final_text);
+    const text = raw ? entry.raw_text : entry.final_text;
     const differs = entry.raw_text.trim() !== entry.final_text.trim();
-    let exact = false;
-    const swap = h(
-      "button",
-      {
-        type: "button",
-        class: "link",
-        onClick: () => {
-          exact = !exact;
-          text.textContent = exact ? entry.raw_text : entry.final_text;
-          swap.textContent = exact ? "Show the result" : "Show exact words";
-        },
-      },
-      "Show exact words",
-    );
-    const waited = entry.speech_ms + entry.rewrite_ms;
+    const saved = entry.id > 0 && state.config.history.enabled;
     fill(
-      result,
-      text,
-      entry.notice && h("p", { class: "notice" }, entry.notice),
+      latest,
       h(
         "div",
-        { class: "result-foot" },
-        h(
-          "span",
-          { class: "quiet" },
-          [entry.mode, entry.app && `into ${entry.app.replace(/\.exe$/i, "")}`, waited > 0 && `ready in ${(waited / 1000).toFixed(1)} s`]
-            .filter(Boolean)
-            .join(", "),
-        ),
-        differs && swap,
-        h(
-          "button",
-          {
-            type: "button",
-            class: "button",
-            onClick: async () => {
-              await call("copy_text", { text: text.textContent });
-              toast("Copied");
-            },
-          },
-          icon("copy", 16),
-          "Copy",
-        ),
+        { class: "latest-head" },
+        h("h2", {}, "Latest"),
+        h("span", { class: "facts" }, [entry.mode, program(entry.app), !saved && "Not saved"].filter(Boolean).join(" · ")),
+        differs && button(raw ? "Show result" : "Show original", () => drawLatest(entry, !raw)),
+        saved && exportButton(entry.id),
+        button("Copy", () => copy(text), { symbol: "copy" }),
       ),
+      entry.notice && h("p", { class: "notice" }, entry.notice),
+      h("p", { class: "reading", dir: "auto" }, text),
     );
   }
 
-  async function drawSummary() {
-    const statistics = await call("statistics");
-    if (statistics.dictations === 0) {
-      fill(summary);
+  let request = 0;
+  async function drawRecent() {
+    const mine = ++request;
+    drawLatest(state.last);
+    const [entries, statistics] = await Promise.all([
+      call("list_history", { search: "", kind: "dictation", limit: RECENT, offset: 0 }),
+      call("statistics"),
+    ]);
+    if (request !== mine) {
+      return;
+    }
+    recent.clear();
+    recent.add(entries.filter((entry) => entry.id !== state.last?.id));
+    if (!entries.length && state.last) {
+      fill(sum);
+      return;
+    }
+    if (entries.length === 0) {
+      recent.element.append(
+        h("div", { class: "empty" }, h("h2", {}, "Nothing dictated yet"), h("p", {}, "Click into any text field, hold the key and say something.")),
+      );
+      fill(sum);
       return;
     }
     // Most people type about 40 words a minute.
     const saved = Math.max(0, (statistics.words / 40) * 60_000 - statistics.spoken_ms);
-    const parts = [`${statistics.words.toLocaleString()} words dictated so far`];
-    if (saved > 60_000) {
-      parts.push(`about ${length(saved)} faster than typing them`);
-    }
-    if (statistics.median_wait_ms > 0) {
-      parts.push(`usually ready ${(statistics.median_wait_ms / 1000).toFixed(1)} s after you stop`);
-    }
-    fill(summary, `${parts.join(", ")}.`);
-  }
-
-  async function findLast() {
-    if (!state.last) {
-      [state.last = null] = await call("list_history", { search: "", kind: "dictation", limit: 1, offset: 0 });
-      drawResult();
-    }
+    fill(
+      sum,
+      [
+        `${statistics.words.toLocaleString()} words so far`,
+        saved > 60_000 && `about ${length(saved)} faster than typing`,
+        statistics.median_wait_ms > 0 && `usually ready in ${(statistics.median_wait_ms / 1000).toFixed(1)} s`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
   }
 
   drawStage();
-  drawModes();
-  drawNotes();
-  drawResult();
-  drawSummary();
-  findLast();
+  drawSlots();
+  drawHints();
+  drawRecent();
+  call("microphones")
+    .then((found) => {
+      microphones = found;
+      drawSlots();
+    })
+    .catch(() => {});
 
   const stops = [
-    watch("dictation", drawStage),
-    watch("preview", () => BUSY.includes(state.dictation.stage) && drawStage()),
-    watch("level", (level) => mark.setLevel(level)),
-    watch("out-of-reach", drawNotes),
+    watch("dictation", () => {
+      drawStage();
+      drawBoost();
+    }),
+    watch("preview", () => BUSY.includes(state.dictation.stage) && (text.textContent = state.preview)),
+    watch("level", ({ level, seconds: spoken }) => {
+      wave.push(level);
+      seconds.textContent = clock(spoken * 1000);
+      drawBoost();
+    }),
+    watch("out-of-reach", drawHints),
     // Several times a second, so the buttons next to it stay where they are.
-    watch("install", () => (Boolean(state.install) === notes.contains(arriving) ? drawArriving() : drawNotes())),
-    watch("status", drawNotes),
+    watch("install", () => (Boolean(state.install) === hints.contains(arriving) ? drawArriving() : drawHints())),
+    watch("status", drawHints),
     watch("config", () => {
-      drawModes();
+      drawSlots();
       drawStage();
     }),
-    watch("history", () => {
-      drawResult();
-      drawSummary();
-    }),
+    watch("history", drawRecent),
   ];
-  return () => stops.forEach((stop) => stop());
+  return () => {
+    request += 1;
+    if (!state.config.history.enabled) {
+      state.last = null;
+    }
+    wave.stop();
+    stops.forEach((stop) => stop());
+  };
 }

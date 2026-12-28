@@ -3,7 +3,7 @@ import { h } from "./dom.js";
 const PIECES = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/;
 
 /** Bold, italic, code, and links as their text. Nothing here can become HTML. */
-function inline(text) {
+export function inline(text) {
   return text.split(PIECES).map((piece, index) => {
     if (index % 2 === 0) {
       return piece;

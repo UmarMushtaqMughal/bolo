@@ -1,7 +1,6 @@
-//! The mini, drawn by Bolo itself: a small oval of dark glass with a few bars
-//! that go up and down with the voice. Their colour says the rest: green while
-//! somebody speaks, blue while the words are being written, red when something
-//! went wrong.
+//! The mini, drawn by Bolo itself: a small dark oval with a few bars that go up
+//! and down with the voice. Their colour says the rest: marigold while somebody
+//! speaks, white while the words are being written, red when something went wrong.
 //!
 //! It has a thread of its own, which sleeps while there is nothing to see. Its
 //! window exists only while the mini is on the screen.
@@ -37,12 +36,12 @@ pub enum Look {
 }
 
 impl Look {
-    /// Dark colours, as in ui/styles/designs.css.
+    /// As in ui/styles/designs.css.
     fn tone(self) -> Colour {
         let colour: [u8; 3] = match self {
-            Self::Listening => [21, 128, 61],
-            Self::Working => [29, 78, 216],
-            Self::Problem => [207, 32, 32],
+            Self::Listening => [255, 178, 44],
+            Self::Working => [233, 237, 235],
+            Self::Problem => [255, 107, 87],
             Self::Note => [139, 146, 154],
         };
         colour.map(|value| f32::from(value) / 255.0)

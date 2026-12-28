@@ -287,12 +287,8 @@ fn fallback(bench: &Bench) -> Result<Verdict> {
 /// Both sides of a call are recorded and stay in step.
 fn meeting(bench: &Bench) -> Result<Verdict> {
     let folder = Paths::at(std::env::temp_dir().join(format!("bolo-smoke-meeting-{}", std::process::id())));
-    let recorder = MeetingRecorder::start(
-        &folder,
-        &bench.config.meetings,
-        bench.config.audio.microphone.clone(),
-    )
-    .map_err(|message| anyhow!(message))?;
+    let recorder =
+        MeetingRecorder::start(&folder, &bench.config, "Smoke test").map_err(|message| anyhow!(message))?;
     let notice = recorder.notice.clone();
     std::thread::sleep(Duration::from_millis(2_000));
     let recording = recorder.stop().map_err(|message| anyhow!(message))?;

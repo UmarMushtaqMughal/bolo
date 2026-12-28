@@ -24,6 +24,11 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 /// which is how the smoke tests exercise the whole app without a speaker.
 const FILE_PREFIX: &str = "file:";
 
+/// Whether a microphone id stands for a recording.
+pub fn is_recording(id: &str) -> bool {
+    id.starts_with(FILE_PREFIX)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// A microphone by id, or the system default.

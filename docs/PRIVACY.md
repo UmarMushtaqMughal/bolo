@@ -8,8 +8,8 @@ no telemetry and no crash report. Nothing you say or write ever leaves it.
 | What | When | Where |
 |---|---|---|
 | Downloading models and engines | only when you press Download or run `bolo-cli setup` | `huggingface.co` and `github.com` and their download servers |
-| Looking for a new version of Bolo, and downloading it | a minute after the start and then once a day, unless you switch it off under *Settings → Updates* | `github.com` and its download servers; `api.github.com` if that does not work |
-| Your own Ollama or llama.cpp server | only if you choose it | this computer; the local network only after *Settings → Allow local network* |
+| Looking for a new version of Bolo, and downloading it | a minute after the start and then once a day, unless you switch it off under *Settings → About* | `github.com` and its download servers; `api.github.com` if that does not work |
+| Your own Ollama or llama.cpp server | only if you choose it | this computer; the local network only after *Settings → Privacy → Allow local network* |
 
 Nothing else, and three independent locks enforce it.
 
@@ -47,14 +47,15 @@ a newer speech or language engine, Bolo downloads that after the update.
 
 ## What is stored
 
-All of it is in one folder (*Settings → Open the data folder*). It is usually `%LOCALAPPDATA%\Bolo`;
+All of it is in one folder (*Settings → About → Your data → Open folder*). It is usually `%LOCALAPPDATA%\Bolo`;
 if you installed the MSIX package, Windows chooses the folder and removes it together with Bolo.
 
 | File | Content |
 |---|---|
-| `history.db` | Dictations, transcripts and notes. Can be switched off, deleted, or cleared after some days. |
+| `history.db` | Dictations, transcripts, meeting marks and notes. Can be switched off, deleted, or cleared after some days. |
 | `config.json` | Settings, modes and words |
-| `recordings` | Meetings, until you delete them or switch off *Keep the recordings*. Dictations are not kept unless you ask for it. If recognition fails, the audio is saved here so nothing is lost. |
+| `recordings` | Meeting tracks and `about.json` (title and marks). If keeping audio is off, the tracks are removed after processing. Deleting a completed meeting or clearing history from the app removes its kept tracks too. Dictations are not kept unless you ask for it. If recognition fails, the audio is saved here so nothing is lost. |
+| `input-volume.json` | Only while Bolo has raised Windows input volume: the device and levels needed to restore it, including after a crash. |
 | `models`, `engines` | Downloads |
 | `logs` | Messages of the language engine about loading and speed, not your text |
 | `updates`, `memory.json` | A new version that waits for your answer, and what you answered |
@@ -66,15 +67,18 @@ does not put it in the clipboard history or sync it to other devices.
 
 To notice one held key such as Right Ctrl, Bolo has to use a Windows keyboard hook. It compares key
 codes with that one key and keeps nothing. With a combination or a function key there is no hook, and
-Windows itself reports only that shortcut, except while the orb or the mini is on the screen: then the
+Windows itself reports only that shortcut, except while the bar or the mini is on the screen: then the
 hook is there for *Esc*, which sends them away.
 
 ## The screen
 
-The glass of the *Mini* takes on the colours next to it. For that, Bolo looks at the strip of screen on
+The optional clear glass of the *Mini* takes on the colours next to it. For that, Bolo looks at the strip of screen on
 both sides of the oval about three times a second while it is shown, and keeps eight average colours of
 each side, in memory only and only until the next look. Nothing can be read in them. *Settings →
-Design → Glass* switches it off.
+General → Clear glass* controls it; it is off by default on new installs.
+
+The *Test* button in *Settings → Microphone* measures up to 15 seconds of audio in memory. It does
+not transcribe, save audio, or change system input volume.
 
 ## Recording other people
 
