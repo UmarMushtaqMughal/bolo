@@ -74,6 +74,12 @@ jobs:
           } finally {
             Remove-Item $pfx
           }
+      - name: Let the test press buttons in Bolo's windows
+        run: |
+          # Everything runs as administrator here, and then WebView2 ignores the environment.
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'bolo.exe' '--remote-debugging-port=9333 --remote-allow-origins=*'
       - name: Update the files
         run: python tests/update/test_update.py files old
       - name: Update the package

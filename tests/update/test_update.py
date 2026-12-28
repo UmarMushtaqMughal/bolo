@@ -25,11 +25,14 @@ NEWEST = "https://api.github.com/repos/therajpoots/bolo/releases/latest"
 
 
 def powershell(script):
-    # Windows PowerShell, because the commands for packages belong to it.
+    # Windows PowerShell, because the commands for packages belong to it. Started
+    # from PowerShell 7, it must not look for modules where that has its own.
+    environment = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
     done = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
         capture_output=True,
         text=True,
+        env=environment,
     )
     if done.returncode != 0:
         raise RuntimeError(done.stderr or done.stdout)
@@ -141,8 +144,8 @@ def test_msix(package, certificate, pictures):
         newest = press_install(pictures)
         wait_for("Windows has replaced the package", lambda: installed() == f"{newest}.0", seconds=240)
         wait_for("the new version is started", lambda: any("--updated" in line for line in running()))
-        time.sleep(8)
-        check("it stays", any(newest in line for line in running()))
+        version = find_page("Bolo").run("window.__TAURI__.core.invoke('snapshot').then((snapshot) => snapshot.version)")
+        check(f"it is {newest}", version == newest)
         data = Path(os.environ["LOCALAPPDATA"]) / "Packages" / family / "LocalState"
         check("the data is still there", (data / "history.db").exists() and (data / "memory.json").exists())
     finally:
