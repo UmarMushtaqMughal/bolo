@@ -256,15 +256,15 @@ pub fn reveal_update(state: &AppState) {
     let Some(window) = state.app.get_webview_window(UPDATE) else {
         return;
     };
-    if state.updates.is_awaited.load(Ordering::SeqCst) || !cfg!(windows) {
-        let _ = window.show();
-        let _ = window.set_focus();
+    #[cfg(windows)]
+    if !state.updates.is_awaited.load(Ordering::SeqCst) {
+        if let Ok(handle) = window.hwnd() {
+            bolo_platform::overlay::show(handle.0);
+        }
         return;
     }
-    #[cfg(windows)]
-    if let Ok(handle) = window.hwnd() {
-        bolo_platform::overlay::show(handle.0);
-    }
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 pub fn close_update(app: &AppHandle) {
