@@ -121,7 +121,9 @@ class Notepad:
     def __init__(self, folder):
         self.file = folder / "notepad.json"
         self.process = subprocess.Popen([sys.executable, __file__, "--notepad", str(self.file)])
-        wait_for("there is a window to write in", self.file.exists, 20)
+        is_open = lambda: self.file.exists() and any(visible for visible, _ in windows_called("Dictate here"))
+        wait_for("there is a window to write in", is_open, 20)
+        time.sleep(0.5)
         self.focus()
 
     def focus(self):
