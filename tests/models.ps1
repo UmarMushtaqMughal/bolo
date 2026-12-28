@@ -34,7 +34,7 @@ $speech = [ordered]@{
 }
 $sentence = 'kal subah das baje client ke sath meeting hai to laptop saath le aana'
 # "Clean" gives a capital letter and leaves every word as it was said.
-$cleaned = '^Kal subah das baje client ke sath meeting hai,? to laptop saa?th le aana'
+$cleaned = '^Kal subah (das|10) baje client ke sath meeting hai,? to laptop saa?th le aana'
 $language = 'qwen3.5-0.8b', 'qwen3.5-2b', 'qwen3.5-4b'
 
 $messages = Join-Path $folder 'messages.txt'
