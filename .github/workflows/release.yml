@@ -60,6 +60,28 @@ jobs:
           Copy-Item packaging/Bolo.cer release
       - name: Install the package and look at it
         run: ./packaging/test.ps1 -Package release/bolo-windows-x64.msix -Certificate release/Bolo.cer
+      - name: Describe it for Bolo's own updates
+        run: |
+          # In the words of GitHub's API, see crates/bolo-core/src/update.rs.
+          $tag = "v$env:VERSION"
+          $page = "https://github.com/$env:GITHUB_REPOSITORY/releases"
+          $assets = foreach ($name in 'bolo-windows-x64.zip', 'bolo-windows-x64.msix') {
+              $file = Get-Item "release/$name"
+              [ordered]@{
+                  name                 = $name
+                  size                 = $file.Length
+                  digest               = 'sha256:' + (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+                  browser_download_url = "$page/download/$tag/$name"
+              }
+          }
+          [ordered]@{
+              tag_name     = $tag
+              published_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+              html_url     = "$page/tag/$tag"
+              body         = Get-Content notes.md -Raw
+              assets       = @($assets)
+          } | ConvertTo-Json -Depth 4 | Set-Content release/latest.json -Encoding utf8NoBOM
+          Get-Content release/latest.json
       - uses: actions/upload-artifact@v4
         if: github.ref_type != 'tag'
         with:

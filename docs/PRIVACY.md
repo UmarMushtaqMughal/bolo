@@ -8,7 +8,7 @@ no telemetry and no crash report. Nothing you say or write ever leaves it.
 | What | When | Where |
 |---|---|---|
 | Downloading models and engines | only when you press Download or run `bolo-cli setup` | `huggingface.co` and `github.com` and their download servers |
-| Looking for a new version of Bolo, and downloading it | a minute after the start and then once a day, unless you switch it off under *Settings → Updates* | `api.github.com` and `github.com` |
+| Looking for a new version of Bolo, and downloading it | a minute after the start and then once a day, unless you switch it off under *Settings → Updates* | `github.com` and its download servers; `api.github.com` if that does not work |
 | Your own Ollama or llama.cpp server | only if you choose it | this computer; the local network only after *Settings → Allow local network* |
 
 Nothing else, and three independent locks enforce it.
@@ -34,7 +34,7 @@ could still happen where a connection cannot.
 
 The question to GitHub is "what is the newest release of Bolo?" and nothing else. It contains the
 version you have, and GitHub sees your internet address, as with every web page. If there is a newer
-one, Bolo downloads it (about 12 MB), compares it with the SHA-256 checksum that GitHub lists, and
+one, Bolo downloads it (about 12 MB), compares it with the SHA-256 checksum published with it, and
 shows you what is new. It is installed only when you press *Install now*. If the newer version needs
 a newer speech or language engine, Bolo downloads that after the update.
 

@@ -1,7 +1,7 @@
 //! New versions of Bolo, from its releases on GitHub.
 //!
 //! Looking for one sends GitHub nothing but the request itself. A package is
-//! checked against the SHA-256 that GitHub lists for it, and replaces the
+//! checked against the SHA-256 that is published with it, and replaces the
 //! running program only after the user has agreed.
 
 use std::fs::{self, File};
@@ -17,7 +17,14 @@ use crate::download::{self, DownloadError, Progress};
 use crate::net::{self, Reach};
 use crate::paths::Paths;
 
-const LATEST: &str = "https://api.github.com/repos/therajpoots/bolo/releases/latest";
+/// The newest release is described in a file of its own. GitHub answers its API
+/// only 60 times an hour for each internet address, and many providers let all
+/// their customers share a few.
+const DESCRIPTION: &str = "https://github.com/therajpoots/bolo/releases/latest/download/latest.json";
+/// The same from the API, if something is wrong with that file.
+const API: &str = "https://api.github.com/repos/therajpoots/bolo/releases/latest";
+/// Where the packages of all releases are.
+const PACKAGES: &str = "https://github.com/therajpoots/bolo/releases/download/";
 /// Ends the name of a file that made room for a newer one.
 const OLD: &str = "old";
 /// A copy of the program that replaces the package it came from.
@@ -81,6 +88,7 @@ struct Package {
     sha256: String,
 }
 
+/// A release as GitHub's API describes it, and as `latest.json` does.
 #[derive(Deserialize)]
 struct Published {
     tag_name: String,
@@ -97,7 +105,7 @@ struct Published {
 struct Asset {
     name: String,
     size: u64,
-    /// `sha256:` and the checksum, worked out by GitHub when it was uploaded.
+    /// `sha256:` and the checksum.
     #[serde(default)]
     digest: Option<String>,
     browser_download_url: String,
@@ -110,10 +118,9 @@ impl Published {
         if version <= *current {
             return None;
         }
-        let asset = self
-            .assets
-            .into_iter()
-            .find(|asset| asset.name == packaging.asset())?;
+        let asset = self.assets.into_iter().find(|asset| {
+            asset.name == packaging.asset() && asset.browser_download_url.starts_with(PACKAGES)
+        })?;
         let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
         Some(Release {
             package: Package {
@@ -142,23 +149,31 @@ fn news(body: &str) -> String {
 
 /// Ask GitHub for the newest release. `None` when this is it.
 pub fn look(packaging: Packaging) -> Result<Option<Release>, DownloadError> {
+    let newest = match ask(DESCRIPTION) {
+        Ok(Some(newest)) => Some(newest),
+        _ => ask(API)?,
+    };
+    Ok(newest.and_then(|newest| newest.newer_than(&current(), packaging)))
+}
+
+/// `None` if there is nothing at this address.
+fn ask(address: &str) -> Result<Option<Published>, DownloadError> {
     let failed = |error: ureq::Error| match net::blocked_reason(&error) {
         Some(blocked) => DownloadError::Blocked(blocked.to_string()),
         None => DownloadError::Network(error.to_string()),
     };
     let mut answer = net::client(Reach::Downloads, Some(Duration::from_secs(30)))
-        .get(LATEST)
-        .header("Accept", "application/vnd.github+json")
+        .get(address)
         .call()
         .map_err(failed)?;
     match answer.status().as_u16() {
-        200 => {}
-        // Nothing has been released yet.
-        404 => return Ok(None),
-        status => return Err(DownloadError::Network(format!("GitHub answered {status}"))),
+        200 => answer.body_mut().read_json().map(Some).map_err(failed),
+        404 => Ok(None),
+        403 | 429 => Err(DownloadError::Network(
+            "GitHub has had too many questions from this internet address".into(),
+        )),
+        status => Err(DownloadError::Network(format!("GitHub answered {status}"))),
     }
-    let newest: Published = answer.body_mut().read_json().map_err(failed)?;
-    Ok(newest.newer_than(&current(), packaging))
 }
 
 /// Download the package of `release`, unless it is already there.
@@ -323,7 +338,11 @@ mod tests {
                     "digest": "sha256:F6C3CE",
                     "browser_download_url": "https://github.com/therajpoots/bolo/releases/download/v9.1.0/bolo-windows-x64.zip"
                 },
-                { "name": "bolo-windows-x64.msix", "size": 5, "browser_download_url": "https://github.com/x" }
+                {
+                    "name": "bolo-windows-x64.msix",
+                    "size": 5,
+                    "browser_download_url": "https://github.com/therajpoots/bolo/releases/download/v9.1.0/bolo-windows-x64.msix"
+                }
             ]
         }))
         .unwrap()
@@ -362,8 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn a_package_without_a_checksum_is_left_alone() {
+    fn a_package_without_a_checksum_or_from_elsewhere_is_left_alone() {
         assert_eq!(published("v9.1.0").newer_than(&current(), Packaging::Msix), None);
+        let mut elsewhere = published("v9.1.0");
+        elsewhere.assets[0].browser_download_url = "https://github.com/somebody/else/bolo.zip".into();
+        assert_eq!(elsewhere.newer_than(&current(), Packaging::Files), None);
     }
 
     #[test]

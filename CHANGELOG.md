@@ -2,6 +2,10 @@
 
 The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
 
+## 0.2.3
+
+- Bolo finds new versions also where many people share one internet address, as they do with many providers. GitHub allows such an address only 60 questions an hour, and Bolo had to try again later. It now asks in a way that has no such limit.
+
 ## 0.2.2
 
 **Meeting notes you can rely on more.**
