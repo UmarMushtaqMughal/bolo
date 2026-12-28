@@ -1,13 +1,14 @@
 # Privacy
 
 Everything happens on your computer: speech, rewriting, meeting notes, history. There is no account,
-no telemetry, no crash report and no update check.
+no telemetry and no crash report. Nothing you say or write ever leaves it.
 
 ## What can use the network
 
 | What | When | Where |
 |---|---|---|
 | Downloading models and engines | only when you press Download or run `bolo-cli setup` | `huggingface.co` and `github.com` and their download servers |
+| Looking for a new version of Bolo, and downloading it | a minute after the start and then once a day, unless you switch it off under *Settings → Updates* | `api.github.com` and `github.com` |
 | Your own Ollama or llama.cpp server | only if you choose it | this computer; the local network only after *Settings → Allow local network* |
 
 Nothing else, and three independent locks enforce it.
@@ -18,8 +19,8 @@ Nothing else, and three independent locks enforce it.
    against SHA-256.
 2. **Windows.** Bolo, its engines and the browser engine that draws the window all run in a job object
    whose outgoing traffic to other computers is limited to one byte per second, which is not enough
-   for a single packet. It opens only while you download something or allow the local network, and
-   then only for the app itself. No administrator rights are needed.
+   for a single packet. It opens only while something in the table above is being fetched or while you
+   allow the local network, and then only for the app itself. No administrator rights are needed.
 3. **The browser engine.** WebView2 likes to talk to Microsoft on its own, including with the account
    Windows is signed in with. Those parts are switched off, and the pages may load nothing from
    outside.
@@ -28,6 +29,14 @@ On macOS and Linux the first and third lock apply, not the second.
 
 One thing is outside Bolo's control: *names* are looked up by Windows' own DNS service, so a lookup
 could still happen where a connection cannot.
+
+## New versions
+
+The question to GitHub is "what is the newest release of Bolo?" and nothing else. It contains the
+version you have, and GitHub sees your internet address, as with every web page. If there is a newer
+one, Bolo downloads it (about 12 MB), compares it with the SHA-256 checksum that GitHub lists, and
+shows you what is new. It is installed only when you press *Install now*. If the newer version needs
+a newer speech or language engine, Bolo downloads that after the update.
 
 ## Check it yourself
 
@@ -38,7 +47,8 @@ could still happen where a connection cannot.
 
 ## What is stored
 
-All of it is in one folder (*Settings → Open the data folder*, usually `%LOCALAPPDATA%\Bolo`):
+All of it is in one folder (*Settings → Open the data folder*). It is usually `%LOCALAPPDATA%\Bolo`;
+if you installed the MSIX package, Windows chooses the folder and removes it together with Bolo.
 
 | File | Content |
 |---|---|
@@ -47,6 +57,7 @@ All of it is in one folder (*Settings → Open the data folder*, usually `%LOCAL
 | `recordings` | Meetings, until you delete them or switch off *Keep the recordings*. Dictations are not kept unless you ask for it. If recognition fails, the audio is saved here so nothing is lost. |
 | `models`, `engines` | Downloads |
 | `logs` | Messages of the language engine about loading and speed, not your text |
+| `updates`, `memory.json` | A new version that waits for your answer, and what you answered |
 
 While text is pasted it is on the clipboard for about a second. It is marked so that Windows
 does not put it in the clipboard history or sync it to other devices.

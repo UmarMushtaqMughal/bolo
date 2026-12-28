@@ -1,0 +1,32 @@
+# What is new
+
+The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
+
+## 0.2.0
+
+**Bolo keeps itself up to date, comes as a Windows package, and lets you choose its models.**
+
+- New versions: once a day Bolo asks GitHub whether there is one, gets it ready and shows you what is new. You choose: install it now, later, or skip that version. *Settings → Updates* switches this off.
+- First start: choose the speech model, the language model (or none) and speaker detection yourself. Those that suit your computer are selected already. You can dictate as soon as the speech model is there, while the rest is still on its way.
+- There is an MSIX installer. Bolo is then a normal Windows app that Windows installs, updates and removes completely.
+- Closing the window leaves Bolo next to the clock, and the first time it says so. *Quit Bolo* in the menu of its icon ends it. With *Start with Windows* it waits there without opening a window.
+- Whisper Large v3 Turbo finds out by itself which language you speak, or you name it in the settings. Before, it took everything for Urdu.
+
+## 0.1.2
+
+**Every word stays yours, and it stays fast while other programs use the graphics card.**
+
+- *Clean* and *Slack / chat* accept punctuation, capitals and spelling from the language model and put every other word back as you said it. Before, "dus tareekh" (the 10th) could become "dusri tareekh" (the 2nd).
+- *Email*, *To English* and the other rewriting modes may no longer lose or invent a number, lose a "not", or name a weekday or month nobody said. Bolo works out Urdu numbers such as "dhai lakh" itself.
+- With other programs using the card at 100 %, a dictation takes 1.0 to 1.3 s instead of up to 5.5 s. If they fill its memory, the language model moves to the processor and back by itself.
+- While a program that runs as administrator is in front, Windows hides the key from Bolo. Bolo now says so and can restart itself as administrator.
+- Fixed: the first request to your own Ollama or llama.cpp server failed; notes of very long meetings could be cut off; long dictations ran into the time limit.
+
+## 0.1.1
+
+- Bolo says when a program that runs as administrator keeps the key from it.
+- Dictation goes first on a graphics card that other programs keep busy.
+
+## 0.1.0
+
+The first version: hold a key and dictate Roman Urdu or English into any app, eight modes, files, meetings with notes, a searchable history. All of it offline.

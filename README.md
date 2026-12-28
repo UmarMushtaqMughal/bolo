@@ -19,22 +19,52 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1 | iex
 ```
 
-It installs the program for your user, chooses models for your hardware, downloads them once (about
-2 GB) and starts Bolo. No administrator rights are needed. The program is not signed yet, so Windows
-SmartScreen may ask once.
+It installs the program for your user, without administrator rights, and starts it. Bolo then asks
+which models you want. Those that suit your computer are selected already; they are downloaded once
+(about 2 GB).
 
-**For work**, use only models whose licence allows it (the default speech model is for personal and
-non-commercial use):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1))) -Commercial
-```
-
-From a copy of this repository: `.\install.ps1 -FromSource`. Remove it with `.\install.ps1 -Uninstall`.
-[macOS and Linux](#macos-and-linux) can be built from source, but are not tested on real desktops yet.
+![Choosing the models at the first start](docs/images/setup.jpg)
 
 You need a 64-bit Intel or AMD processor and 8 GB of memory. A graphics card with 4 GB makes it
 several times faster; without one, expect several seconds per sentence.
+
+### As a Windows package (MSIX)
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1))) -Msix
+```
+
+Bolo is then a normal Windows app: Windows keeps its files safe and removes everything, including
+settings, history and models, when you uninstall it. Settings, history and models of the version
+above are taken over.
+
+Windows accepts packages only from publishers it knows. A certificate that every Windows knows costs
+money each year, so Bolo has its own, and the command asks an administrator once to trust it. It is
+good for packages of Bolo only, not for websites or other certificates. To do it by hand, download
+`Bolo.cer` and `bolo-windows-x64.msix` from the [newest release](https://github.com/therajpoots/bolo/releases/latest):
+
+1. Open `Bolo.cer`, press *Install Certificate*, choose *Local Machine*, then *Place all certificates in
+   the following store* and *Trusted People*.
+2. Open `bolo-windows-x64.msix` and press *Install*.
+
+### New versions
+
+Once a day Bolo asks GitHub for its newest release and gets it ready. A small window shows what is new,
+and you decide: install it now, later, or skip that version. Your settings, history and models stay.
+*Settings → Updates* switches it off, and `bolo-cli update` does the same in a terminal.
+
+<img src="docs/images/update.jpg" width="430" alt="The question whether to install a new version">
+
+### Other ways
+
+| Option of `install.ps1` | |
+|---|---|
+| `-Suggested` | download the suggested models right away instead of asking |
+| `-Commercial` | the same, but only models that may be used for work |
+| `-FromSource` | build a copy of this repository |
+| `-Uninstall` | remove Bolo |
+
+[macOS and Linux](#macos-and-linux) can be built from source, but are not tested on real desktops yet.
 
 ## Use it
 
@@ -44,7 +74,11 @@ several times faster; without one, expect several seconds per sentence.
 
 A tap does nothing, so the key keeps working in shortcuts. To choose another key, click it in Bolo's
 window and press the one you want: any Ctrl, Alt or right Shift, Caps Lock, a function key, or a
-combination. *Esc* cancels. Closing the window leaves Bolo in the notification area; quit it there.
+combination. *Esc* cancels.
+
+No window has to stay open. When you close it, Bolo keeps working next to the clock; Windows may hide
+its icon behind the **^** arrow, from where you can drag it out. Right-click it and choose *Quit Bolo* to
+end it. *Settings → Start with Windows* starts it there every time.
 
 ### Modes
 
@@ -98,8 +132,9 @@ Your user must be able to record from PulseAudio or PipeWire.
 
 ## Privacy
 
-Bolo closes its own network. On Windows the system itself enforces that for Bolo and all its helper
-processes; it opens only while you download a model, or if you allow a language model on your local
+What you say never leaves your computer. Bolo closes its own network, and on Windows the system itself
+enforces that for Bolo and all its helper processes. It opens only while you download a model, for the
+daily look for a new version (which you can switch off), or if you allow a language model on your local
 network. *Settings → Privacy* shows every connection. Details and how to check it yourself:
 [docs/PRIVACY.md](docs/PRIVACY.md).
 
@@ -111,6 +146,7 @@ bolo-cli doctor                                check hardware, permissions, mode
 bolo-cli transcribe talk.mp4 --format srt,md   transcribe files
 bolo-cli rewrite --mode email "sara ko likho ke invoice attached hai"
 bolo-cli models                                list, --install, --remove, --verify
+bolo-cli update                                look for a new version and install it
 bolo-cli smoke                                 test the real microphone, models and insertion
 ```
 
@@ -140,6 +176,7 @@ crates/bolo-runtime   dictation, language service, file queue, meetings
 crates/bolo-app       the desktop app
 crates/bolo-cli       the command line and smoke tests
 ui/                   the pages, plain HTML, CSS and JavaScript
+packaging/            the MSIX package
 ```
 
 How it works and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements:
