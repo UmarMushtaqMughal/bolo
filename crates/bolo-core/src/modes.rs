@@ -65,6 +65,9 @@ pub struct Mode {
     pub prompt: String,
     pub examples: Vec<Example>,
     pub context: ContextSource,
+    /// Write in the language that was spoken. Small models like to translate
+    /// Roman Urdu, and get it wrong.
+    pub keep_language: bool,
     /// Executables that switch to this mode by themselves, such as `slack.exe`.
     pub apps: Vec<String>,
 }
@@ -135,9 +138,9 @@ Keep every other word, its order and its language. Roman Urdu stays Roman Urdu."
             prompt: "\
 You turn dictated notes into a short, polite email body.
 Keep every fact, name, number and date. Add nothing that was not said.
-Write in the language that was spoken: English for English, Roman Urdu for Roman Urdu.
 Do not write a subject line, and do not sign with a name unless one was dictated."
                 .into(),
+            keep_language: true,
             examples: vec![
                 Example::new(
                     "write to omar that the parcel with the blue lamps has arrived and he can pick it up at the front desk until six",
@@ -153,11 +156,12 @@ Do not write a subject line, and do not sign with a name unless one was dictated
         Mode {
             id: CHAT.into(),
             name: "Slack / chat".into(),
-            description: "Short, friendly message for Slack, Teams or WhatsApp.".into(),
-            kind: ModeKind::Rewrite,
+            description: "Your words as a tidy message for Slack, Teams or WhatsApp.".into(),
+            kind: ModeKind::Fix,
             prompt: "\
-You tidy a dictated chat message. Keep it short, natural and in the same language and script.
-Keep names, numbers and links exactly. No greeting or sign-off unless it was spoken."
+You tidy a dictated chat message. Add punctuation and capital letters. Remove filler sounds and \
+accidental repeats. Write numbers as digits.
+Keep every other word, its order and its language. No greeting or sign-off unless it was spoken."
                 .into(),
             examples: vec![
                 Example::new(
@@ -201,8 +205,9 @@ Keep identifiers, file names and versions exactly as said. Describe only what wa
             kind: ModeKind::Rewrite,
             prompt: "\
 You format dictated notes as clean Markdown. Use headings, bullet lists and backticks for code \
-only where the content calls for them. Keep the wording and the language. Add no new content."
+only where the content calls for them. Keep the wording. Add no new content."
                 .into(),
+            keep_language: true,
             examples: vec![Example::new(
                 "heading bird feeder first cut the wood second drill four holes third run feeder dash check",
                 "## Bird feeder\n\n1. Cut the wood\n2. Drill four holes\n3. Run `feeder-check`",

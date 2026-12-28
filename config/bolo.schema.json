@@ -349,6 +349,11 @@
           "default": "",
           "type": "string"
         },
+        "keep_language": {
+          "default": false,
+          "description": "Write in the language that was spoken. Small models like to translate\nRoman Urdu, and get it wrong.",
+          "type": "boolean"
+        },
         "kind": {
           "$ref": "#/$defs/ModeKind",
           "default": "fix"
@@ -654,6 +659,7 @@
           "description": "Exact words, no rewriting. Fastest.",
           "examples": [],
           "id": "raw",
+          "keep_language": false,
           "kind": "raw",
           "name": "Raw",
           "prompt": ""
@@ -677,6 +683,7 @@
             }
           ],
           "id": "clean",
+          "keep_language": false,
           "kind": "fix",
           "name": "Clean",
           "prompt": "You correct dictated text. The speaker mixes Roman Urdu and English.\nAdd punctuation and capital letters. Remove filler sounds (um, uh) and accidental repeats. Fix words that were clearly misheard. Write numbers as digits where natural.\nKeep every other word, its order and its language. Roman Urdu stays Roman Urdu."
@@ -696,14 +703,15 @@
             }
           ],
           "id": "email",
+          "keep_language": true,
           "kind": "rewrite",
           "name": "Email",
-          "prompt": "You turn dictated notes into a short, polite email body.\nKeep every fact, name, number and date. Add nothing that was not said.\nWrite in the language that was spoken: English for English, Roman Urdu for Roman Urdu.\nDo not write a subject line, and do not sign with a name unless one was dictated."
+          "prompt": "You turn dictated notes into a short, polite email body.\nKeep every fact, name, number and date. Add nothing that was not said.\nDo not write a subject line, and do not sign with a name unless one was dictated."
         },
         {
           "apps": [],
           "context": "none",
-          "description": "Short, friendly message for Slack, Teams or WhatsApp.",
+          "description": "Your words as a tidy message for Slack, Teams or WhatsApp.",
           "examples": [
             {
               "spoken": "yaar um chai wala abhi tak nahi aaya main neeche ja ke dekhta hoon das minute do",
@@ -715,9 +723,10 @@
             }
           ],
           "id": "chat",
-          "kind": "rewrite",
+          "keep_language": false,
+          "kind": "fix",
           "name": "Slack / chat",
-          "prompt": "You tidy a dictated chat message. Keep it short, natural and in the same language and script.\nKeep names, numbers and links exactly. No greeting or sign-off unless it was spoken."
+          "prompt": "You tidy a dictated chat message. Add punctuation and capital letters. Remove filler sounds and accidental repeats. Write numbers as digits.\nKeep every other word, its order and its language. No greeting or sign-off unless it was spoken."
         },
         {
           "apps": [],
@@ -734,6 +743,7 @@
             }
           ],
           "id": "commit",
+          "keep_language": false,
           "kind": "rewrite",
           "name": "Commit / PR note",
           "prompt": "You write a git commit message in English from dictated notes, which may be in Roman Urdu.\nFirst line: imperative mood, at most 72 characters, no full stop.\nIf there is more than one change, add a blank line and one \"- \" bullet per change.\nKeep identifiers, file names and versions exactly as said. Describe only what was said."
@@ -749,9 +759,10 @@
             }
           ],
           "id": "markdown",
+          "keep_language": true,
           "kind": "rewrite",
           "name": "Markdown",
-          "prompt": "You format dictated notes as clean Markdown. Use headings, bullet lists and backticks for code only where the content calls for them. Keep the wording and the language. Add no new content."
+          "prompt": "You format dictated notes as clean Markdown. Use headings, bullet lists and backticks for code only where the content calls for them. Keep the wording. Add no new content."
         },
         {
           "apps": [],
@@ -776,6 +787,7 @@
             }
           ],
           "id": "english",
+          "keep_language": false,
           "kind": "rewrite",
           "name": "To English",
           "prompt": "You translate dictated Roman Urdu into natural English. Keep the meaning, tone, names and numbers. Text that is already English stays as it is, with punctuation fixed. Write only the translation.\nWatch these words: \"kal\" is yesterday when the verb is in the past or something has been going on since then, and tomorrow when it is in the future; \"kal se ... nahi ho raha\" means it has not worked since yesterday; \"parson\" with a future verb (jaye ga, aaye ga) is the day after tomorrow, with a past verb the day before yesterday; \"time pe\" is on time; \"tak\" is by or until; \"warna\" is otherwise; \"abhi tak nahi\" is not yet."
@@ -786,6 +798,7 @@
           "description": "Select text, then say how to change it.",
           "examples": [],
           "id": "edit",
+          "keep_language": false,
           "kind": "rewrite",
           "name": "Edit selection",
           "prompt": "You edit the text given as context by following the spoken instruction.\nChange only what the instruction asks for. Write only the complete edited text."

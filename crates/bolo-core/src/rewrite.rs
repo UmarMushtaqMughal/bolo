@@ -9,10 +9,10 @@ use serde::Serialize;
 
 use crate::config::LlmConfig;
 use crate::guard;
-use crate::llm::{Lane, LlmClient, LlmError};
+use crate::llm::{Completion, Lane, LlmClient, LlmError};
 use crate::modes::{ContextSource, Mode, ModeKind};
-use crate::prompt;
 use crate::vocabulary::Vocabulary;
+use crate::{language, numbers, prompt};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Outcome {
@@ -64,58 +64,66 @@ pub fn finish(
         Err(reason) => return as_heard(Some(not_rewritten(&reason.to_string())), 0),
     };
 
-    let limit = prompt::max_tokens(mode.kind, &transcript, context);
-    let timeout = patience(settings.timeout_ms, &transcript);
+    // Where words may change, small models get Urdu number words wrong.
+    let speech = match mode.kind {
+        ModeKind::Rewrite => numbers::to_digits(&transcript),
+        _ => transcript.clone(),
+    };
+    let limit = prompt::max_tokens(mode.kind, &speech, context);
+    let timeout = patience(settings.timeout_ms, &speech);
     let ask = |mode: &Mode, lane, timeout| {
-        let messages = prompt::rewrite(mode, vocabulary, settings.strict, &transcript, context);
+        let messages = prompt::rewrite(mode, vocabulary, settings.strict, &speech, context);
         model.complete(&messages, limit, lane, timeout)
     };
-    let mut reply = ask(mode, Lane::Dictation, timeout);
-    if let Ok(first) = &reply {
-        let source = format!("{transcript} {}", context.unwrap_or_default());
-        let left = timeout.saturating_sub(first.elapsed);
-        if settings.strict && !guard::copied_from_examples(&mode.examples, &source, &first.text).is_empty() {
-            // Without the examples there is nothing to copy. The other lane keeps
-            // the usual prompt cached for the next dictation.
-            let without_examples = Mode {
-                examples: Vec::new(),
-                ..mode.clone()
-            };
-            let waited = first.elapsed;
-            reply = ask(&without_examples, Lane::Background, left).map(|mut second| {
-                second.elapsed += waited;
-                second
-            });
+    let judge = |reply: &Completion| -> Result<String, String> {
+        if reply.truncated {
+            return Err("the reply was cut short".into());
         }
-    }
-    let reply = match reply {
+        let context = context.unwrap_or_default();
+        let copied = guard::copied_from_examples(&mode.examples, &format!("{speech} {context}"), &reply.text);
+        if settings.strict && mode.kind == ModeKind::Rewrite && !copied.is_empty() {
+            return Err(format!(
+                "the rewrite contains words from an example: {}",
+                copied.join(", ")
+            ));
+        }
+        if settings.strict && mode.keep_language && language::is_translated(&speech, &reply.text) {
+            return Err("the rewrite was translated".into());
+        }
+        guard::review(mode.kind, &speech, context, &reply.text, settings.strict)
+            .map_err(|reason| reason.to_string())
+    };
+
+    let mut reply = match ask(mode, Lane::Dictation, timeout) {
         Ok(reply) => reply,
         Err(error) => {
             let mut outcome = as_heard(Some(not_rewritten(&error.to_string())), 0);
             if let LlmError::TimedOut(_) = error {
-                let needed = transcript.chars().count() / CHARACTERS_PER_TOKEN;
+                let needed = speech.chars().count() / CHARACTERS_PER_TOKEN;
                 outcome.rewrite_ms = timeout.as_millis() as i64;
                 outcome.tokens_per_second = Some((needed as f32 / timeout.as_secs_f32()) as u32);
             }
             return outcome;
         }
     };
+    let mut verdict = judge(&reply);
+    if verdict.is_err() && !mode.examples.is_empty() {
+        // Without the examples the answer is a different one. The other lane
+        // keeps the usual prompt cached for the next dictation.
+        let without_examples = Mode {
+            examples: Vec::new(),
+            ..mode.clone()
+        };
+        let left = timeout.saturating_sub(reply.elapsed);
+        if let Ok(second) = ask(&without_examples, Lane::Background, left) {
+            reply.elapsed += second.elapsed;
+            verdict = judge(&second).or(verdict);
+        }
+    }
+
     let rewrite_ms = reply.elapsed.as_millis() as i64;
     let tokens_per_second = reply.tokens_per_second;
-    let as_heard = |reason: &str| Outcome {
-        tokens_per_second,
-        ..as_heard(Some(not_rewritten(reason)), rewrite_ms)
-    };
-    if reply.truncated {
-        return as_heard("the reply was cut short");
-    }
-    match guard::review(
-        mode.kind,
-        &transcript,
-        context.unwrap_or_default(),
-        &reply.text,
-        settings.strict,
-    ) {
+    match verdict {
         Ok(text) => Outcome {
             // The model may undo a preferred spelling; put it back.
             text: vocabulary.apply(&text),
@@ -124,7 +132,10 @@ pub fn finish(
             rewrite_ms,
             tokens_per_second,
         },
-        Err(reason) => as_heard(&reason.to_string()),
+        Err(reason) => Outcome {
+            tokens_per_second,
+            ..as_heard(Some(not_rewritten(&reason)), rewrite_ms)
+        },
     }
 }
 
@@ -197,6 +208,26 @@ mod tests {
         );
         assert_eq!(outcome.text, "Kya tum ne kal wali file bhej di thi ya nahi?");
         assert!(outcome.rewritten && outcome.notice.is_none());
+    }
+
+    #[test]
+    fn a_translation_is_only_used_where_it_is_wanted() {
+        let spoken = "mujhe ye design pasand nahi aaya";
+        let written = "I did not like this design.";
+        assert_eq!(run(modes::ENGLISH, spoken, written).text, written);
+        let email = run(modes::EMAIL, spoken, written);
+        assert_eq!(email.text, spoken);
+        assert!(email.notice.unwrap().contains("translated"));
+    }
+
+    #[test]
+    fn a_wrong_number_is_not_used() {
+        let spoken = "launch dus tareekh ko hoga";
+        let wrong = run(modes::ENGLISH, spoken, "The launch is on the 2nd.");
+        assert_eq!(wrong.text, spoken);
+        assert!(wrong.notice.unwrap().contains("number"));
+        let right = run(modes::ENGLISH, spoken, "The launch is on the 10th.");
+        assert_eq!(right.text, "The launch is on the 10th.");
     }
 
     #[test]

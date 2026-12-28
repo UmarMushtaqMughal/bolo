@@ -18,6 +18,7 @@ const mode = (id, name, description, kind, prompt = "", more = {}) => ({
   prompt,
   examples: [],
   context: "none",
+  keep_language: false,
   apps: [],
   ...more,
 });

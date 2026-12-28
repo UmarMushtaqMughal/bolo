@@ -8,9 +8,9 @@
 //! compared by their consonants as well as letter by letter.
 
 use std::fmt;
-use std::ops::Range;
 
 use crate::modes::{Example, ModeKind};
+use crate::{numbers, repair};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
@@ -21,6 +21,9 @@ pub enum Rejection {
     /// Words that went missing.
     DroppedWords(Vec<String>),
     InventedNumber(String),
+    InventedDate(String),
+    LostNumber(String),
+    LostNegation,
     InventedAddress(String),
     ScriptChanged,
 }
@@ -43,6 +46,13 @@ impl fmt::Display for Rejection {
                     "the rewrite contains a number that was not said: {number}"
                 )
             }
+            Self::InventedDate(name) => {
+                write!(formatter, "the rewrite contains a date that was not said: {name}")
+            }
+            Self::LostNumber(number) => {
+                write!(formatter, "the rewrite left out the number {number}")
+            }
+            Self::LostNegation => write!(formatter, "the rewrite left out a \"not\""),
             Self::InventedAddress(address) => {
                 write!(
                     formatter,
@@ -86,9 +96,6 @@ pub fn review(
     if let Some(address) = invented_address(&source, &written) {
         return Err(Rejection::InventedAddress(address));
     }
-    if let Some(number) = invented_number(&source, &written) {
-        return Err(Rejection::InventedNumber(number));
-    }
 
     if kind == ModeKind::Fix {
         if has_non_latin(&written) && !has_non_latin(spoken) {
@@ -107,7 +114,23 @@ pub fn review(
         if dropped.len() > 1 + kept.len() / 6 {
             return Err(Rejection::DroppedWords(dropped));
         }
-        return Ok(restore_particles(&spoken_words, written));
+        // This also puts numbers and dates back.
+        return Ok(repair::keep_words(spoken, &written));
+    }
+    if let Some(number) = invented_number(&source, &written) {
+        return Err(Rejection::InventedNumber(number));
+    }
+    if let Some(name) = invented_date(&words(&source), &written_words) {
+        return Err(Rejection::InventedDate(name));
+    }
+    // With a context, the speech is an instruction and not part of the result.
+    if context.trim().is_empty() {
+        if let Some(number) = lost_number(spoken, &written) {
+            return Err(Rejection::LostNumber(number));
+        }
+        if lost_negation(spoken, &written) {
+            return Err(Rejection::LostNegation);
+        }
     }
     Ok(written)
 }
@@ -143,88 +166,6 @@ pub fn copied_from_examples(examples: &[Example], source: &str, written: &str) -
         .filter(|word| passed_on.contains(word))
         .collect();
     unsupported(&copied, &said)
-}
-
-/// Urdu's smallest words. Speech recognition hears them well, but a small
-/// language model likes to exchange one for another, which changes the meaning.
-const PARTICLES: [&str; 6] = ["ka", "ki", "ke", "ko", "ne", "se"];
-
-/// Put back exchanged particles: "Pakistan ko azadi kab mili" must not become
-/// "Pakistan ki azadi kab mili".
-fn restore_particles(spoken: &[String], written: String) -> String {
-    let tokens: Vec<(Range<usize>, String)> = word_ranges(&written)
-        .into_iter()
-        .filter_map(|range| {
-            let word = words(&written[range.clone()]).pop()?;
-            Some((range, word))
-        })
-        .collect();
-
-    // cost[i][j]: edits between the words of `spoken` from i and of `written` from j.
-    let (rows, columns) = (spoken.len(), tokens.len());
-    let mut cost = vec![vec![0usize; columns + 1]; rows + 1];
-    for i in (0..=rows).rev() {
-        for j in (0..=columns).rev() {
-            cost[i][j] = if i == rows {
-                columns - j
-            } else if j == columns {
-                rows - i
-            } else {
-                let step = usize::from(spoken[i] != tokens[j].1);
-                (cost[i + 1][j + 1] + step)
-                    .min(cost[i + 1][j] + 1)
-                    .min(cost[i][j + 1] + 1)
-            };
-        }
-    }
-
-    let mut result = written.clone();
-    let mut shift = 0isize;
-    let (mut i, mut j) = (0, 0);
-    while i < rows && j < columns {
-        let (range, word) = &tokens[j];
-        let step = usize::from(spoken[i] != *word);
-        if cost[i][j] == cost[i + 1][j + 1] + step {
-            let heard = spoken[i].as_str();
-            if step == 1 && PARTICLES.contains(&heard) && PARTICLES.contains(&word.as_str()) {
-                let is_capital = written[range.clone()].starts_with(char::is_uppercase);
-                let replacement = if is_capital {
-                    heard[..1].to_uppercase() + &heard[1..]
-                } else {
-                    heard.to_owned()
-                };
-                let start = range.start.wrapping_add_signed(shift);
-                let end = range.end.wrapping_add_signed(shift);
-                shift += replacement.len() as isize - range.len() as isize;
-                result.replace_range(start..end, &replacement);
-            }
-            i += 1;
-            j += 1;
-        } else if cost[i][j] == cost[i + 1][j] + 1 {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    result
-}
-
-/// Where the words are; what [`words`] calls a word, apostrophes included.
-fn word_ranges(text: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut start = None;
-    for (index, character) in text.char_indices().chain([(text.len(), ' ')]) {
-        let is_inside = character.is_alphanumeric() || matches!(character, '\'' | '\u{2019}');
-        match start {
-            None if is_inside => start = Some(index),
-            Some(begin) if !is_inside => {
-                ranges.push(begin..index);
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    ranges
 }
 
 /// Remove what models wrap around an answer: reasoning blocks, echoed tags,
@@ -401,133 +342,26 @@ fn edit_distance(left: &str, right: &str) -> usize {
     row[right.len()]
 }
 
-const NUMBER_WORDS: &[&str] = &[
-    // English
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
-    "nineteen",
-    "twenty",
-    "thirty",
-    "forty",
-    "fifty",
-    "sixty",
-    "seventy",
-    "eighty",
-    "ninety",
-    "hundred",
-    "thousand",
-    "million",
-    "billion",
-    "half",
-    "quarter",
-    "dozen",
-    "first",
-    "second",
-    "third",
-    "fourth",
-    "fifth",
-    "point",
-    "double",
-    "triple",
-    "noon",
-    "midnight",
-    // Roman Urdu
-    "sifar",
-    "ek",
-    "aik",
-    "do",
-    "teen",
-    "char",
-    "chaar",
-    "panch",
-    "paanch",
-    "che",
-    "chay",
-    "chhe",
-    "saat",
-    "sat",
-    "aath",
-    "ath",
-    "nau",
-    "no",
-    "das",
-    "dus",
-    "gyarah",
-    "giyara",
-    "barah",
-    "bara",
-    "terah",
-    "tera",
-    "chaudah",
-    "choda",
-    "pandrah",
-    "pandra",
-    "solah",
-    "sola",
-    "satrah",
-    "satra",
-    "atharah",
-    "athara",
-    "unnees",
-    "unees",
-    "bees",
-    "tees",
-    "chalis",
-    "chalees",
-    "pachas",
-    "pachaas",
-    "saath",
-    "sattar",
-    "assi",
-    "nabbe",
-    "sau",
-    "so",
-    "hazar",
-    "hazaar",
-    "lakh",
-    "crore",
-    "karor",
-    "aadha",
-    "adha",
-    "dedh",
-    "derh",
-    "dhai",
-    "dhaai",
-    "sarhe",
-    "saarhe",
-    "sawa",
-    "pone",
-    "paune",
-    "pehla",
-    "pehli",
-    "pehle",
-    "doosra",
-    "doosri",
-    "dusra",
-    "dusri",
-    "teesra",
-    "teesri",
+const ORDINALS: &[(&str, &[&str])] = &[
+    ("1", &["first", "pehla", "pehle", "pehli"]),
+    (
+        "2",
+        &["second", "doosra", "doosre", "doosri", "dusra", "dusre", "dusri"],
+    ),
+    ("3", &["third", "teesra", "teesre", "teesri"]),
+    ("4", &["fourth", "chautha", "chauthe", "chauthi"]),
+    ("5", &["fifth", "paanchwa", "paanchwi"]),
+];
+/// Half an hour may become 30 minutes, and a dozen 12.
+const VAGUE_NUMBERS: &[&str] = &[
+    "aadha", "aadhe", "aadhi", "adha", "couple", "darjan", "double", "dozen", "dugna", "half", "midnight",
+    "noon", "quarter", "triple",
 ];
 
 fn is_number(word: &str) -> bool {
-    word.chars().all(|character| character.is_ascii_digit()) || NUMBER_WORDS.contains(&word)
+    numbers::is_part(word)
+        || VAGUE_NUMBERS.contains(&word)
+        || ORDINALS.iter().any(|(_, names)| names.contains(&word))
 }
 
 /// Digit groups, with separators inside a number removed: `1,500` is `1500`.
@@ -554,15 +388,123 @@ fn digit_groups(text: &str) -> Vec<String> {
 }
 
 /// A number in `written` that neither the speech nor the context contains.
-/// Spoken number words ("teen baje") allow digits, because "3 baje" is right.
+/// Spoken number words count as well: "teen baje" allows a 3.
 fn invented_number(source: &str, written: &str) -> Option<String> {
-    let says_numbers = words(source)
-        .iter()
-        .any(|word| NUMBER_WORDS.contains(&word.as_str()));
-    if says_numbers {
+    let said = words(source);
+    if said.iter().any(|word| VAGUE_NUMBERS.contains(&word.as_str())) {
         return None;
     }
-    numbers_not_said(source, written).into_iter().next()
+    let mut values = numbers::values(&said);
+    for (value, names) in ORDINALS {
+        if said.iter().any(|word| names.contains(&word.as_str())) {
+            values.push((*value).to_owned());
+        }
+    }
+    numbers_not_said(source, written)
+        .into_iter()
+        // "8 baje" may become 8:00.
+        .find(|number| !values.contains(number) && number != "00")
+}
+
+/// Weekdays and months with their names in Urdu. Not May, which is also a verb.
+const CALENDAR: &[&[&str]] = &[
+    &["monday", "peer", "pir", "somwar"],
+    &["tuesday", "mangal"],
+    &["wednesday", "budh"],
+    &["thursday", "jumerat", "jumeraat"],
+    &["friday", "jumma", "jumme", "juma"],
+    &["saturday", "hafta", "hafte", "haftay", "sanichar"],
+    &["sunday", "itwar", "itwaar"],
+    &["january", "janwari"],
+    &["february", "farwari"],
+    &["march"],
+    &["april"],
+    &["june", "joon"],
+    &["july", "julai"],
+    &["august", "agast"],
+    &["september", "sitambar"],
+    &["october", "aktobar"],
+    &["november", "nawambar"],
+    &["december", "disambar"],
+];
+
+/// A weekday or month in `written` that was not said: "dus tareekh" is not
+/// October 10.
+fn invented_date(said: &[String], written: &[String]) -> Option<String> {
+    written
+        .iter()
+        .find(|word| {
+            CALENDAR.iter().any(|names| {
+                names.contains(&word.as_str()) && !said.iter().any(|other| names.contains(&other.as_str()))
+            })
+        })
+        .cloned()
+}
+
+/// Digits that were said but are missing in `written`, where they may also stand
+/// as words.
+fn lost_number(spoken: &str, written: &str) -> Option<String> {
+    let words = words(written);
+    if words.iter().any(|word| VAGUE_NUMBERS.contains(&word.as_str())) {
+        return None;
+    }
+    let values = numbers::values(&words);
+    numbers_not_said(written, spoken)
+        .into_iter()
+        .find(|number| !values.contains(number))
+}
+
+/// Without its "not", a sentence says the opposite.
+fn lost_negation(spoken: &str, written: &str) -> bool {
+    const NEGATIONS: &[&str] = &[
+        "nahi", "nahin", "nhi", "nai", "mat", "baghair", "bagair", "bina", "not", "no", "never", "none",
+        "nobody", "nothing", "nor", "neither", "cannot", "without",
+    ];
+    // Other ways to say it.
+    const OTHERWISE: &[&str] = &[
+        "avoid",
+        "disabled",
+        "except",
+        "fail",
+        "failed",
+        "fails",
+        "impossible",
+        "incorrect",
+        "instead",
+        "invalid",
+        "lack",
+        "lacks",
+        "missing",
+        "only",
+        "rather",
+        "refuse",
+        "refused",
+        "stop",
+        "unable",
+        "unavailable",
+        "unclear",
+        "unknown",
+        "unless",
+        "unnecessary",
+        "unused",
+    ];
+    let negates = |word: &str| {
+        NEGATIONS.contains(&word)
+            || [
+                "dont", "doesnt", "didnt", "cant", "couldnt", "wont", "wouldnt", "shouldnt", "isnt", "arent",
+                "wasnt", "werent", "havent", "hasnt", "hadnt",
+            ]
+            .contains(&word)
+    };
+    let said = words(spoken);
+    let is_negated = said.iter().enumerate().any(|(index, word)| {
+        // "aa rahe ho ya nahi" only asks.
+        negates(word) && !(index > 0 && matches!(said[index - 1].as_str(), "ya" | "or"))
+    });
+    is_negated
+        && !words(written)
+            .iter()
+            .any(|word| negates(word) || OTHERWISE.contains(&word.as_str()))
 }
 
 /// Every number in `written` that does not occur in `source`.
@@ -650,28 +592,15 @@ mod tests {
     }
 
     #[test]
-    fn exchanged_particles_are_put_back() {
-        for (spoken, written, expected) in [
-            (
-                "pakistan ko aazaadi kab mili",
-                "Pakistan ki azadi kab mili?",
-                "Pakistan ko azadi kab mili?",
-            ),
-            (
-                "um us ne kaha ke ali ka kaam kal tak ho jaye ga",
-                "Us se kaha ke Ali ki kaam kal tak ho jaye ga.",
-                "Us ne kaha ke Ali ka kaam kal tak ho jaye ga.",
-            ),
-            // A repeated word that was cleaned up is not an exchange.
-            (
-                "kal ki ki meeting ka time",
-                "Kal ki meeting ka time.",
-                "Kal ki meeting ka time.",
-            ),
-            ("ko batana hai", "Ki batana hai.", "Ko batana hai."),
-        ] {
-            assert_eq!(fix(spoken, written).unwrap(), expected);
-        }
+    fn a_wrong_number_is_put_right() {
+        assert_eq!(
+            fix(
+                "salam ali\nkal ki meeting das baje hai",
+                "Salam Ali,\nKal ki meeting 5 baje hai."
+            )
+            .unwrap(),
+            "Salam Ali,\nKal ki meeting das baje hai."
+        );
     }
 
     #[test]
@@ -764,6 +693,46 @@ mod tests {
             check("rust phir cargo", "1. Rust\n2. Cargo").is_ok(),
             "list numbering"
         );
+    }
+
+    #[test]
+    fn no_number_and_no_negation_may_get_lost() {
+        let check = |spoken: &str, written: &str| review(ModeKind::Rewrite, spoken, "", written, true);
+        assert_eq!(
+            check("meeting 3:30 baje hai", "The meeting is at 3:00 PM."),
+            Err(Rejection::LostNumber("30".into()))
+        );
+        assert_eq!(
+            check("20 percent discount do", "Give a 5% discount."),
+            Err(Rejection::InventedNumber("5".into()))
+        );
+        assert!(check("1000 units chahiye", "We need one thousand units.").is_ok());
+        assert!(check("8 baje milte hain", "Let us meet at 8:00 AM.").is_ok());
+        assert!(check("teen baje aur half hour", "At 3 for 30 minutes.").is_ok());
+        assert_eq!(
+            check(
+                "budget is se zyada nahi hona chahiye",
+                "Budget is se zyada hona chahiye."
+            ),
+            Err(Rejection::LostNegation)
+        );
+        assert!(check("abhi deploy mat karo", "Please don't deploy yet.").is_ok());
+        assert!(check("4 baje nahi 5 baje", "At 5 instead of 4.").is_ok());
+        assert!(check("aa rahe ho ya nahi", "Are you coming?").is_ok());
+        assert_eq!(
+            check("launch 10 tareekh ko hai", "The launch is on October 10."),
+            Err(Rejection::InventedDate("october".into()))
+        );
+        assert!(check("budh ko 10 baje", "On Wednesday at 10.").is_ok());
+        // An instruction for a selected text.
+        let edit = review(
+            ModeKind::Rewrite,
+            "make it 2 lines not more",
+            "a long text",
+            "A short text",
+            true,
+        );
+        assert!(edit.is_ok());
     }
 
     #[test]

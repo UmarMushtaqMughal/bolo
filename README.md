@@ -61,8 +61,10 @@ combination. *Esc* cancels. Closing the window leaves Bolo in the notification a
 Switch with *Ctrl+Shift+M*. Every prompt and example can be edited, and you can add your own modes and
 tie them to apps. *Words* holds names to spell your way and replacements such as `pg` → `PostgreSQL`.
 
-If the language model is missing, slow, or adds things you did not say, Bolo inserts your exact words
-and says why.
+In *Clean* and *Slack / chat*, every word stays yours: Bolo takes over punctuation, capitals and
+spelling from the language model and puts everything else back as you said it. The other modes may
+change the wording, but not lose or invent a number or a "not". If the model is missing, too slow or
+fails these checks, Bolo inserts your exact words and says why.
 
 ### Files and meetings
 

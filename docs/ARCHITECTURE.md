@@ -43,12 +43,17 @@ Small models answer questions instead of writing them down, translate, or add fa
 prevent that (`crates/bolo-core/src/guard.rs`):
 
 - Transcripts are passed as data between tags, with worked examples, at temperature 0.
-- *Fix* modes may not add, drop or translate words. Roman Urdu has no fixed spelling, so words are
-  compared by their consonants: `waqt` equals `vakt`, `nahi` equals `nahin`. Exchanged particles
-  (`ko` for `ki`) are put back.
-- *Rewrite* modes may change the wording, but not contain numbers, links or addresses nobody said.
-  If the reply contains words from the prompt's examples that were not spoken, the model is asked
-  again without examples.
+- In *fix* modes such as *Clean*, the model's answer is only a proposal
+  (`crates/bolo-core/src/repair.rs`). It is lined up with the speech word by word. Punctuation,
+  capitals, spelling, joined words, digits with the right value, and dropped fillers and repeats are
+  accepted. Every other word is put back, because small models turn *dus tareekh* (the 10th) into
+  *dusri tareekh* (the 2nd). Roman Urdu has no fixed spelling, so words are compared by consonants
+  and endings: `waqt` equals `vakt`, but `gaya` is not `gayi`.
+- *Rewrite* modes such as *Email* and *To English* may change the wording. Urdu number words become
+  digits before the model sees them (`numbers.rs`), because small models translate *dhai lakh*
+  (250,000) as 100,000. The result may not invent or lose a number, lose a "not", contain dates or
+  addresses nobody said, copy from the prompt's examples, or switch the language where it should
+  stay. If it does, the model is asked once more without the examples.
 
 If a check fails, you get your exact words and a short explanation.
 

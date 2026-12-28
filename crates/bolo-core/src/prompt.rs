@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::language::{self, Language};
 use crate::modes::{Mode, ModeKind};
 use crate::vocabulary::Vocabulary;
 
@@ -60,7 +61,7 @@ pub fn preamble(mode: &Mode, vocabulary: &Vocabulary, strict: bool) -> Vec<Messa
 
     let mut messages = vec![Message::new("system", system)];
     for example in &mode.examples {
-        messages.push(Message::new("user", speech(&example.spoken)));
+        messages.push(Message::new("user", speech(mode, &example.spoken)));
         messages.push(Message::new("assistant", example.written.clone()));
     }
     messages
@@ -81,14 +82,21 @@ pub fn rewrite(
         request.push_str(truncate(context, MAX_CONTEXT));
         request.push_str("\n</context>\n");
     }
-    request.push_str(&speech(spoken));
+    request.push_str(&speech(mode, spoken));
     messages.push(Message::new("user", request));
     messages
 }
 
-fn speech(text: &str) -> String {
+fn speech(mode: &Mode, text: &str) -> String {
     // A dictated "</speech>" must not be able to close the block early.
-    format!("<speech>\n{}\n</speech>", text.trim().replace("</speech>", ""))
+    let speech = format!("<speech>\n{}\n</speech>", text.trim().replace("</speech>", ""));
+    let language = language::of(text).filter(|_| mode.keep_language);
+    match language {
+        Some(Language::RomanUrdu) => speech + "\nWrite it in Roman Urdu.",
+        Some(Language::English) => speech + "\nWrite it in English.",
+        Some(Language::Mixed) => speech + "\nKeep the mix of Roman Urdu and English.",
+        None => speech,
+    }
 }
 
 fn truncate(text: &str, limit: usize) -> &str {
@@ -144,6 +152,17 @@ mod tests {
         let request = &messages.last().unwrap().content;
         assert_eq!(request.matches("</speech>").count(), 1);
         assert!(request.ends_with("</speech>"));
+    }
+
+    #[test]
+    fn the_language_is_stated_where_it_must_stay() {
+        let request = |id: &str, spoken: &str| {
+            let messages = rewrite(&mode(id), &Vocabulary::default(), true, spoken, None);
+            messages.last().unwrap().content.clone()
+        };
+        assert!(request(modes::EMAIL, "ali ko bolo ke kaam ho gaya").ends_with("in Roman Urdu."));
+        assert!(request(modes::EMAIL, "tell them that it is done").ends_with("in English."));
+        assert!(request(modes::ENGLISH, "ali ko bolo ke kaam ho gaya").ends_with("</speech>"));
     }
 
     #[test]

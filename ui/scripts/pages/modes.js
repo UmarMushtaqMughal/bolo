@@ -1,5 +1,5 @@
 import { call } from "../bridge.js";
-import { confirmAction, debounce, fill, h, icon, iconButton, segmented, toast } from "../dom.js";
+import { confirmAction, debounce, fill, h, icon, iconButton, segmented, toast, toggle } from "../dom.js";
 import { saveConfig, state, watch } from "../store.js";
 
 const KINDS = [
@@ -10,8 +10,8 @@ const KINDS = [
 
 const KIND_TEXT = {
   raw: "Inserts what was heard. The language model is never used.",
-  fix: "Corrects punctuation and slips. If the result adds, drops or translates words, your exact words are used instead.",
-  rewrite: "Reshapes the text. Results with numbers or addresses you did not say are thrown away.",
+  fix: "Adds punctuation and capitals and corrects the spelling. Every word stays as you said it.",
+  rewrite: "Reshapes the text. If a number or a “not” got lost or was made up, your exact words are used instead.",
 };
 
 const SAMPLES = {
@@ -84,9 +84,10 @@ export function render(container) {
         name: "New mode",
         description: "",
         kind: "rewrite",
-        prompt: "You rewrite dictated text. Keep every fact, name and number, and write in the language that was spoken.",
+        prompt: "You rewrite dictated text. Keep every fact, name and number.",
         examples: [],
         context: "none",
+        keep_language: true,
         apps: [],
       });
     });
@@ -159,6 +160,15 @@ export function render(container) {
         }),
         kindText,
       ),
+      current.kind === "rewrite" &&
+        h(
+          "div",
+          { class: "field inline" },
+          h("span", {}, "Write in the language I spoke"),
+          toggle("Write in the language I spoke", current.keep_language, (value) =>
+            change((item) => (item.keep_language = value)).catch(drawEditor),
+          ),
+        ),
       !isRaw &&
         field(
           "Instructions for the language model",

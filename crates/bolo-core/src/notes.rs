@@ -5,10 +5,10 @@
 
 use std::time::Duration;
 
-use crate::guard;
 use crate::history::TimedText;
 use crate::llm::{Lane, LlmClient, LlmError};
 use crate::prompt::Message;
+use crate::{guard, numbers};
 
 /// Characters of transcript per step, about 3,000 tokens of Roman Urdu.
 const PART: usize = 6_500;
@@ -76,7 +76,8 @@ fn split(segments: &[TimedText]) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut speaker = "";
     for segment in segments {
-        let text = segment.text.trim();
+        // Small models get Urdu number words wrong.
+        let text = numbers::to_digits(segment.text.trim());
         if text.is_empty() {
             continue;
         }
@@ -92,7 +93,7 @@ fn split(segments: &[TimedText]) -> Vec<String> {
             }
             part.push_str(&format!("{}: ", segment.speaker));
         }
-        part.push_str(text);
+        part.push_str(&text);
         part.push(' ');
         speaker = &segment.speaker;
     }

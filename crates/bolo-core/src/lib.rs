@@ -8,12 +8,15 @@ pub mod gguf_check;
 pub mod guard;
 pub mod hardware;
 pub mod history;
+mod language;
 pub mod llm;
 pub mod modes;
 pub mod net;
 pub mod notes;
+mod numbers;
 pub mod paths;
 pub mod prompt;
+mod repair;
 pub mod rewrite;
 #[cfg(test)]
 mod testing;

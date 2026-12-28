@@ -1260,6 +1260,12 @@ kbd {
   margin-top: -3px;
 }
 
+.field.inline {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 14px;
+}
+
 .examples {
   display: grid;
   gap: 8px;
