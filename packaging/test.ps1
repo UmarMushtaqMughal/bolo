@@ -51,7 +51,7 @@ try {
     Assert 'its history is in the folder of the package' { Test-Path (Join-Path $data 'history.db') }
     Assert 'no data is anywhere else' { -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Bolo')) }
 
-    # Without this window it goes on, until it is ended.
+    # The key works without a window, until somebody quits Bolo.
     $app.CloseMainWindow() | Out-Null
     Start-Sleep 3
     Assert 'closing the window does not end it' { -not $app.HasExited }
@@ -62,3 +62,5 @@ try {
     $trusted | Remove-Item
 }
 Assert 'removing it leaves nothing behind' { -not (Test-Path $data) }
+# Without models, `doctor` ends with 1, and that would be the result of this script.
+exit 0

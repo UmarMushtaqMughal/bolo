@@ -5,7 +5,7 @@
 
 For a computer that nobody uses: it starts Bolo, presses "Install now", and with
 `msix` it installs the package and trusts its certificate, which needs
-administrator rights. .github/workflows/update-test.yml does all of it.
+administrator rights. .github/workflows/release-test.yml does all of it.
 """
 
 import json
@@ -111,6 +111,23 @@ def test_files(source, pictures):
         subprocess.run(["taskkill", "/IM", "bolo.exe", "/T", "/F"], capture_output=True)
 
 
+def starts_with_windows(family):
+    """The switch in the settings, which works differently for a package."""
+    main = find_page("Bolo")
+    key = (
+        "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel"
+        f"\\SystemAppData\\{family}\\BoloStartup"
+    )
+    for wanted, state in ((True, "2"), (False, "0")):
+        main.run(
+            "window.__TAURI__.core.invoke('snapshot').then(({ config }) => {"
+            f" config.interface.start_with_system = {str(wanted).lower()};"
+            " return window.__TAURI__.core.invoke('save_config', { config }).then(() => true); })"
+        )
+        found = powershell(f"(Get-ItemProperty '{key}').State")
+        check(f"Start with Windows can be switched {'on' if wanted else 'off'}", found == state)
+
+
 def test_msix(package, certificate, pictures):
     powershell(f"Import-Certificate '{certificate}' -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople | Out-Null")
     powershell(f"Add-AppxPackage '{package}'")
@@ -120,6 +137,7 @@ def test_msix(package, certificate, pictures):
     entrance = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WindowsApps" / family / "bolo.exe"
     subprocess.Popen([str(entrance)], env={**os.environ, **ENVIRONMENT})
     try:
+        starts_with_windows(family)
         newest = press_install(pictures)
         wait_for("Windows has replaced the package", lambda: installed() == f"{newest}.0", seconds=240)
         wait_for("the new version is started", lambda: any("--updated" in line for line in running()))

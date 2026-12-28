@@ -1,0 +1,86 @@
+# Started by hand after a release. Does what users do with it: install it in both
+# ways, and let an older Bolo find it, ask, and update itself.
+name: Release test
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to update from. Its code is that of this branch.
+        default: 0.0.1
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the files
+        run: |
+          $newest = (Invoke-RestMethod https://api.github.com/repos/therajpoots/bolo/releases/latest).tag_name.TrimStart('v')
+          "NEWEST=$newest" >> $env:GITHUB_ENV
+          ./install.ps1 -NoStart
+          $stated = & "$env:LOCALAPPDATA\Programs\Bolo\bolo-cli.exe" --version
+          if ($stated -ne "bolo-cli $newest") { throw "Installed: $stated" }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Bolo.lnk")) { throw 'There is no shortcut.' }
+      - name: Change to the package and take the data along
+        run: |
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\Bolo\models" -Force | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Bolo\models\some.gguf" 'model'
+          Set-Content "$env:LOCALAPPDATA\Bolo\config.json" '{"version": 2, "speech": {"model": "parakeet-v3"}}'
+          ./install.ps1 -Msix -NoStart
+          Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
+          $package = Get-AppxPackage therajpoots.Bolo
+          if ($package.Version -ne "$env:NEWEST.0") { throw "Installed: $($package.Version)" }
+          $data = "$env:LOCALAPPDATA\Packages\$($package.PackageFamilyName)\LocalState"
+          if ((Get-Content "$data\models\some.gguf") -ne 'model') { throw 'The models were not taken over.' }
+          if (-not (Select-String parakeet-v3 "$data\config.json")) { throw 'The settings were not taken over.' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Bolo\bolo.exe") { throw 'The files are still there.' }
+      - name: Uninstall
+        run: |
+          ./install.ps1 -Uninstall
+          Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
+          if (Get-AppxPackage therajpoots.Bolo) { throw 'The package is still there.' }
+
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build an old version
+        run: |
+          $manifest = Get-Content Cargo.toml -Raw
+          $manifest -replace '(?m)^version = ".*"$', 'version = "${{ inputs.version }}"' | Set-Content Cargo.toml -NoNewline
+          cargo build --release --workspace
+          New-Item -ItemType Directory old | Out-Null
+          Copy-Item target/release/bolo.exe, target/release/bolo-cli.exe old
+      - name: Pack it
+        env:
+          SIGNING_PFX: ${{ secrets.SIGNING_PFX }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP signing.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX.Trim()))
+          try {
+            ./packaging/build.ps1 -Version '${{ inputs.version }}' -Out old.msix -Pfx $pfx -Password $env:SIGNING_PASSWORD.Trim()
+          } finally {
+            Remove-Item $pfx
+          }
+      - name: Update the files
+        run: python tests/update/test_update.py files old
+      - name: Update the package
+        if: success() || failure()
+        run: python tests/update/test_update.py msix old.msix packaging/Bolo.cer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures/
