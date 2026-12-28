@@ -20,11 +20,11 @@ use crate::paths::Paths;
 /// The newest release is described in a file of its own. GitHub answers its API
 /// only 60 times an hour for each internet address, and many providers let all
 /// their customers share a few.
-const DESCRIPTION: &str = "https://github.com/therajpoots/bolo/releases/latest/download/latest.json";
+const DESCRIPTION: &str = "https://github.com/UmarMushtaqMughal/bolo/releases/latest/download/latest.json";
 /// The same from the API, if something is wrong with that file.
-const API: &str = "https://api.github.com/repos/therajpoots/bolo/releases/latest";
+const API: &str = "https://api.github.com/repos/UmarMushtaqMughal/bolo/releases/latest";
 /// Where the packages of all releases are.
-const PACKAGES: &str = "https://github.com/therajpoots/bolo/releases/download/";
+const PACKAGES: &str = "https://github.com/UmarMushtaqMughal/bolo/releases/download/";
 /// Ends the name of a file that made room for a newer one.
 const OLD: &str = "old";
 /// A copy of the program that replaces the package it came from.
@@ -330,18 +330,18 @@ mod tests {
             "draft": false,
             "body": "**Faster.**\r\n\r\n- One\r\n- Two\r\n\r\n---\r\nInstall it like this.",
             "published_at": "2026-12-28T01:09:47Z",
-            "html_url": "https://github.com/therajpoots/bolo/releases/tag/v9.1.0",
+            "html_url": "https://github.com/UmarMushtaqMughal/bolo/releases/tag/v9.1.0",
             "assets": [
                 {
                     "name": "bolo-windows-x64.zip",
                     "size": 11400826,
                     "digest": "sha256:F6C3CE",
-                    "browser_download_url": "https://github.com/therajpoots/bolo/releases/download/v9.1.0/bolo-windows-x64.zip"
+                    "browser_download_url": "https://github.com/UmarMushtaqMughal/bolo/releases/download/v9.1.0/bolo-windows-x64.zip"
                 },
                 {
                     "name": "bolo-windows-x64.msix",
                     "size": 5,
-                    "browser_download_url": "https://github.com/therajpoots/bolo/releases/download/v9.1.0/bolo-windows-x64.msix"
+                    "browser_download_url": "https://github.com/UmarMushtaqMughal/bolo/releases/download/v9.1.0/bolo-windows-x64.msix"
                 }
             ]
         }))

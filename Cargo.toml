@@ -11,12 +11,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
 authors = ["Rana Talha Khalid"]
-repository = "https://github.com/therajpoots/bolo"
+repository = "https://github.com/UmarMushtaqMughal/bolo"
 
 [workspace.dependencies]
 bolo-audio = { path = "crates/bolo-audio" }

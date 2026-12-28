@@ -5,57 +5,44 @@ Hold one key, speak Roman Urdu or English, let go. The text appears where your c
 Bolo is a desktop app written in Rust. Speech recognition, punctuation, rewriting and meeting notes
 all run on your own computer. No account, no subscription, no internet needed after the setup.
 
-![Bolo's window](docs/images/dictate.jpg)
+This is the [workspace redesign](https://github.com/UmarMushtaqMughal/bolo/tree/redesign) of
+[Rana Talha Khalid's Bolo](https://github.com/therajpoots/bolo). It uses the same models, settings
+and history as Bolo 0.3; there is no new model to install for the redesign.
 
-While you hold the key, a glowing orb drops from the top of the screen, right below the camera:
+![Dictation workspace with audio controls and recent dictations](docs/images/dictate.jpg)
 
-![The orb while listening, speaking, writing and when something is wrong](docs/images/orb.jpg)
+While you hold the key, a narrow bar shows the audio level, gain, active mode and words so far.
+Choose the *Mini* in *Settings → General* for just a few bars. The mini needs no browser on Windows.
 
-If that is too much, choose the *Mini* under *Settings → Design*, a small oval of dark glass:
-
-![The mini while speaking, writing and when something is wrong](docs/images/mini.jpg)
+![Recording a quiet dictation with the bar](docs/images/bar.jpg)
+![The compact Mini overlay](docs/images/mini.jpg)
 
 ## Install on Windows 10 or 11
 
-Open PowerShell and run:
+Build this branch from a PowerShell prompt. If Bolo is already running, choose **Quit Bolo** from
+its tray menu first. With Rust 1.95+ and a Windows C++ toolchain installed:
 
 ```powershell
-irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1 | iex
+git clone --branch redesign https://github.com/UmarMushtaqMughal/bolo.git
+cd bolo
+.\install.ps1 -FromSource
 ```
 
-It installs the program for your user, without administrator rights, and starts it. Bolo then asks
-which models you want. Those that suit your computer are selected already; they are downloaded once
-(about 2 GB).
+Already checked out the branch? Only the last command is needed. This installs for the current
+user, reusing existing data in `%LOCALAPPDATA%\Bolo`. Do **not** pass `-Suggested` or run setup
+again if your models are already installed. On a fresh installation you choose models first;
+no model is downloaded just by opening the window.
 
-![Choosing the models at the first start](docs/images/setup.jpg)
+![Choosing models on a fresh installation](docs/images/setup.jpg)
 
-You need a 64-bit Intel or AMD processor and 8 GB of memory. A graphics card with 4 GB makes it
-several times faster; without one, expect several seconds per sentence.
-
-### As a Windows package (MSIX)
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1))) -Msix
-```
-
-Bolo is then a normal Windows app: Windows keeps its files safe and removes everything, including
-settings, history and models, when you uninstall it. Settings, history and models of the version
-above are taken over.
-
-Windows accepts packages only from publishers it knows. A certificate that every Windows knows costs
-money each year, so Bolo has its own, and the command asks an administrator once to trust it. It is
-good for packages of Bolo only, not for websites or other certificates. To do it by hand, download
-`Bolo.cer` and `bolo-windows-x64.msix` from the [newest release](https://github.com/therajpoots/bolo/releases/latest):
-
-1. Open `Bolo.cer`, press *Install Certificate*, choose *Local Machine*, then *Place all certificates in
-   the following store* and *Trusted People*.
-2. Open `bolo-windows-x64.msix` and press *Install*.
+A 64-bit Intel or AMD processor and at least 8 GB of memory are recommended. A graphics card with
+4 GB makes transcription faster. The fork does not require an MSIX package or a certificate.
 
 ### New versions
 
-Once a day Bolo asks GitHub for its newest release and gets it ready. A small window shows what is new,
+Once a day Bolo checks **this fork**, not upstream, for a packaged release. A small window shows what is new,
 and you decide: install it now, later, or skip that version. Your settings, history and models stay.
-*Settings → Updates* switches it off, and `bolo-cli update` does the same in a terminal.
+*Settings → About* switches it off, and `bolo-cli update` does the same in a terminal.
 
 <img src="docs/images/update.jpg" width="430" alt="The question whether to install a new version">
 
@@ -73,19 +60,18 @@ and you decide: install it now, later, or skip that version. Your settings, hist
 ## Use it
 
 1. Click into any text field.
-2. Hold **Right Ctrl**. The orb appears.
+2. Hold **Right Ctrl**. The recording indicator appears.
 3. Speak, then let go.
 
-A tap does nothing, so the key keeps working in shortcuts. To choose another key, click it in Bolo's
-window and press the one you want: any Ctrl, Alt or right Shift, Caps Lock, a function key, or a
-combination.
+A tap does nothing, so the key keeps working in shortcuts. To choose another key,
+open *Settings → Shortcuts*, select the shortcut and press the key you want.
 
 *Esc* sends away whatever Bolo shows, also while you still hold the key, and nothing is inserted. What
 Bolo had understood already is kept in *History*.
 
 No window has to stay open. When you close it, Bolo keeps working next to the clock; Windows may hide
 its icon behind the **^** arrow, from where you can drag it out. Right-click it and choose *Quit Bolo* to
-end it. *Settings → Start with Windows* starts it there every time. With the *Mini*, Bolo itself then
+end it. *Settings → General → Start with Windows* starts it there every time. With the *Mini*, Bolo itself then
 takes about 10 MB of memory, and the models what they need.
 
 ### Modes
@@ -98,24 +84,42 @@ takes about 10 MB of memory, and the models what they need.
 | **Commit / PR note** | user table mein email column pe index add kiya query bohat slow thi | Add index to email column in user table to improve query performance |
 | **Markdown** | spoken notes | headings, lists, code |
 | **To English** | mujhe lagta hai hum ne galat server pe deploy kar diya hai foran rollback karo | I think we deployed it on the wrong server, please rollback immediately. |
+| **Agent prompt** | a task in English or Roman Urdu, including what must not change | a ready-to-paste English instruction for a coding agent; Bolo does not run it |
 | **Edit selection** | "is ko thora short kar do" | the selected text, changed |
 
 Switch with *Ctrl+Shift+M*. Every prompt and example can be edited, and you can add your own modes and
-tie them to apps. *Words* holds names to spell your way and replacements such as `pg` → `PostgreSQL`.
+tie them to apps. *Vocabulary* holds names to spell your way and replacements such as `pg` → `PostgreSQL`.
 
 In *Clean* and *Slack / chat*, every word stays yours: Bolo takes over punctuation, capitals and
 spelling from the language model and puts everything else back as you said it. The other modes may
 change the wording, but not lose or invent a number or a "not". If the model is missing, too slow or
 fails these checks, Bolo inserts your exact words and says why.
 
+### Quiet microphones
+
+*Settings → Microphone → Test* compares the input level with what Bolo receives. The test stops
+after 15 seconds and saves nothing. **Boost a quiet microphone** is on by default: the app looks
+at speech rather than silence, adds up to 30 dB, and limits loud peaks. It only processes the
+microphone, not files or the computer's audio. It cannot recover clipped speech or unmute a mic.
+
+On Windows, **Also raise Windows input volume** is a separate opt-in. During dictation Bolo may
+raise the chosen input by up to 12 dB, which other apps can hear. It restores the level afterwards
+unless you moved the slider yourself. Meetings and the test never change Windows volume.
+
 ### Files and meetings
 
-Drop audio or video files, including WhatsApp voice notes, on the *Files* page. *Meetings* records your
-microphone and what the computer plays, without a bot in the call, then writes a transcript, a
-summary and action items. Export as text, Markdown, subtitles or JSON. Everything is searchable in
-*History*.
+Drop audio or video files, including WhatsApp voice notes, on *Files*. In *Meetings*, ask the
+participants before recording. During the call you can name the meeting, watch the microphone and
+system tracks separately, see estimated talk share, and mark moments to return to later.
 
-![Notes of a meeting](docs/images/meeting.jpg)
+Afterwards, click the speaker timeline or a marked moment to jump to the words. Listen back if
+you kept the recording; search the transcript, rename a remote speaker, edit the notes, or tick
+an action item. The *Action items* tab gathers tasks across recent meetings. Export text,
+Markdown, subtitles or JSON. Deleting a completed meeting from Bolo also deletes its kept audio;
+export what you need first.
+
+![Two live audio tracks with talk share and marked moments](docs/images/live-meeting.jpg)
+![Speaker timeline, playback and action items for a completed meeting](docs/images/meeting.jpg)
 
 ## Permissions
 
@@ -127,7 +131,7 @@ summary and action items. Export as text, Markdown, subtitles or JSON. Everythin
    System → Sound → Input*.
 3. Other apps need no permission. The exception is programs that run as administrator, such as Task
    Manager: while one of them is in front, Windows hides the key from Bolo. Bolo tells you when that
-   happens. To dictate there, press *Settings → Permissions → Restart as administrator*.
+   happens. To dictate there, press *Settings → Privacy → Permissions*.
 
 **macOS**: *System Settings → Privacy & Security* → allow Bolo under **Microphone** and
 **Accessibility** (for pasting), and under **Screen & System Audio Recording** for the other side of
@@ -193,16 +197,17 @@ How it works and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements
 ### macOS and Linux
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/therajpoots/bolo/main/install.sh | sh
+git clone --branch redesign https://github.com/UmarMushtaqMughal/bolo.git
+cd bolo
+./install.sh --no-models
 ```
 
-builds from source on Apple Silicon and x86-64 Linux with X11. The key is **F9** there. Both are
-compiled and unit-tested automatically, but nobody has used them for daily work yet.
+builds from source on Apple Silicon and x86-64 Linux with X11. The key is **F9** there. Use *Settings → Models* if you need a model. The redesign has not been tested on these desktops.
 
 ## Known limits
 
 - Roman Urdu has no fixed spelling. The model writes the common Pakistani one; add names it gets
-  wrong to *Words*.
+  wrong to *Vocabulary*.
 - The language model is small. Read translations and meeting notes before you send them; *parson*
   ("the day after tomorrow" or "the day before yesterday"), for example, sometimes comes out wrong.
 - The default speech model may not be used commercially. See [docs/LICENCES.md](docs/LICENCES.md).

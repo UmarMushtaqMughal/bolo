@@ -1,232 +1,436 @@
 import { call } from "../bridge.js";
-import { clock, fill, h, icon, length, megabytes, row, toast, toggle, when } from "../dom.js";
-import { createMark } from "../mark.js";
-import { saveConfig, state, watch } from "../store.js";
+import { button, clock, day, fill, h, icon, length, tabs, time, toast, when } from "../dom.js";
+import { tasksOf } from "../notes.js";
+import { state, watch } from "../store.js";
+import { spokenName } from "../timeline.js";
+import { createWave, drawStrip } from "../wave.js";
+import { showTranscript, taskItem } from "./transcript.js";
 
-export function render(container, { open }) {
-  const stage = h("section", { class: "sheet meeting" });
-  const work = h("section", { class: "sheet meeting-work" });
-  const options = h("section", { class: "sheet rows" });
-  const past = h("div", { class: "entries" });
-  const waiting = h("div", {});
-  let meters = null;
-  let wasRecording = null;
+const MOST = 200;
+/** Quieter is not a voice. */
+const VOICE = 0.14;
+/** After so many seconds without a sound something may be wrong. */
+const SILENT_S = 25;
+/** The colours of drawStrip, as in timeline.js. */
+const TONES = ["--voice-0", "--voice-1", "--voice-2", "--voice-3", "--voice-4", "--voice-5"];
 
-  container.append(h("div", { class: "page-head" }, h("h1", {}, "Meetings")), stage, work, waiting, options, past);
+/** What is done with a recording, and the steps of meeting.rs in it. */
+const STAGES = [
+  ["Voices", ["Telling speakers apart"]],
+  ["Transcript", ["Loading the speech model", "Transcribing your side", "Transcribing the others"]],
+  ["Notes", ["Writing notes"]],
+];
 
-  function defaultTitle() {
-    const date = new Date();
-    return `Meeting, ${date.toLocaleDateString([], { day: "numeric", month: "short" })} ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+/** Kept while the program runs. */
+let view = "meetings";
+
+export function render(container, { open, detail, head }) {
+  if (detail) {
+    const { id, from } = typeof detail === "object" ? detail : { id: detail, from: "meetings" };
+    return showTranscript(container, id, { head, onBack: () => open(from) });
   }
+
+  const live = h("section", { class: "live" });
+  const work = h("section", { class: "meeting-work" });
+  const waiting = h("div", {});
+  const tabline = h("div", {});
+  const list = h("div", { class: "meeting-list" });
+  container.append(live, work, waiting, tabline, list);
+
+  let stopLive = null;
+  let meetings = [];
+  let overviews = {};
+  /** Draws the strips again, after a change of size or theme. */
+  let redraw = () => {};
 
   async function attempt(command, parameters) {
     try {
-      await call(command, parameters);
+      return await call(command, parameters);
     } catch (problem) {
       toast(String(problem), "problem");
+      return null;
     }
   }
 
-  /** The recording, or the form that starts one. */
-  function drawStage() {
-    const { recording } = state.meeting;
-    // Progress on an older meeting must not wipe out a title being typed.
-    if (wasRecording === Boolean(recording)) {
+  function defaultTitle() {
+    const now = Date.now();
+    const date = new Date(now).toLocaleDateString([], { day: "numeric", month: "short" });
+    return `Meeting, ${date} ${time(now)}`;
+  }
+
+  const startButton = () =>
+    button([h("span", { class: "dot" }), "Start recording"], () => attempt("start_meeting", { title: defaultTitle() }), { kind: "primary" });
+
+  function drawHead() {
+    const isLive = Boolean(state.meeting.recording);
+    head({
+      title: "Meetings",
+      actions: [button("Options", () => open("settings", "meetings")), !isLive && startButton()],
+    });
+  }
+
+  /** The recording, as long as there is one. */
+  function drawLive() {
+    const isLive = Boolean(state.meeting.recording);
+    live.hidden = !isLive;
+    if (isLive === Boolean(stopLive)) {
       return;
     }
-    wasRecording = Boolean(recording);
-    options.hidden = wasRecording;
-    meters = null;
-    if (recording) {
-      const mine = createMark(74);
-      const theirs = createMark(74);
-      mine.setState("listening");
-      theirs.setState("listening");
-      const time = h("time", { class: "elapsed" }, "0:00");
-      meters = { mine, theirs, time };
-      fill(
-        stage,
-        h(
-          "div",
-          { class: "recording" },
-          h("div", { class: "voice" }, mine.element, h("span", {}, "You")),
-          time,
-          h("div", { class: "voice" }, theirs.element, h("span", {}, "The others")),
-        ),
-        recording.notice && h("p", { class: "notice" }, recording.notice),
-        h("button", { type: "button", class: "button primary", onClick: () => attempt("stop_meeting") }, "End meeting"),
-      );
-      return;
-    }
-    const title = h("input", { type: "text", value: defaultTitle(), "aria-label": "Title of the meeting" });
-    fill(
-      stage,
-      h("p", { class: "lead" }, "Record a call without a bot"),
-      h(
-        "p",
-        { class: "quiet" },
-        "Works with Zoom, Meet, Teams, WhatsApp or anything else you can hear. Everything your computer plays is recorded, so let everyone know.",
-      ),
-      h(
-        "div",
-        { class: "start" },
-        title,
-        h(
-          "button",
-          { type: "button", class: "button primary", onClick: () => attempt("start_meeting", { title: title.value }) },
-          "Start recording",
-        ),
-      ),
-    );
+    stopLive?.();
+    stopLive = isLive ? recordingView(live, attempt) : null;
+    drawHead();
   }
 
   /** What happens to the meetings recorded before. */
   function drawWork() {
     const current = state.meeting.work;
-    work.hidden = current.state === "idle";
-    switch (current.state) {
-      case "working":
-        fill(
-          work,
+    work.hidden = !["working", "failed"].includes(current.state);
+    if (current.state === "failed") {
+      fill(work, h("p", { class: "notice" }, current.message));
+      return;
+    }
+    if (current.state !== "working") {
+      return;
+    }
+    const { detect_speakers: tellsApart, summarize, capture_system_audio: hasOthers } = state.config.meetings;
+    const stages = STAGES.filter(([name]) => (name !== "Voices" || (tellsApart && hasOthers)) && (name !== "Notes" || summarize));
+    const at = stages.findIndex(([, steps]) => steps.includes(current.step));
+    // The two sides are transcribed one after the other.
+    const share = !hasOthers
+      ? current.share
+      : ({ "Transcribing your side": current.share / 2, "Transcribing the others": 0.5 + current.share / 2 }[current.step] ?? current.share);
+    fill(
+      work,
+      h(
+        "div",
+        { class: "work-text" },
+        h("strong", { dir: "auto" }, current.title || "Meeting"),
+        h("span", { class: "quiet" }, `${current.step}. You can keep dictating.`),
+      ),
+      h(
+        "div",
+        { class: "stages" },
+        stages.map(([name], index) =>
           h(
             "div",
-            { class: "job-text" },
-            h("strong", {}, `${current.step}…`),
-            h("progress", { max: 1, value: current.share || undefined, "aria-label": current.step }),
-            h("p", {}, "You can keep dictating. This waits while you speak."),
+            { class: index === at ? "current" : "" },
+            h("progress", { max: 1, value: index < at ? 1 : index === at ? share : 0, "aria-label": name }),
+            h("span", {}, name),
           ),
-          h("button", { type: "button", class: "button", onClick: () => call("cancel_meeting") }, "Stop for now"),
-        );
-        break;
-      case "done":
-        fill(
-          work,
-          h("p", {}, current.notice ?? "The last meeting is ready."),
-          h("button", { type: "button", class: "button", onClick: () => open("history", current.entry_id) }, "Open"),
-        );
-        break;
-      case "failed":
-        fill(work, h("p", { class: "notice" }, current.message));
-        break;
+        ),
+      ),
+      button("Stop for now", () => call("cancel_meeting")),
+    );
+  }
+
+  function drawWaiting(unfinished) {
+    fill(
+      waiting,
+      unfinished.map((recording) =>
+        h(
+          "section",
+          { class: "meeting-work" },
+          h(
+            "div",
+            { class: "work-text" },
+            h("strong", {}, "Not transcribed yet"),
+            h("span", { class: "quiet" }, `A recording from ${when(recording.created_ms)}, ${length(recording.duration_ms)}.`),
+          ),
+          button("Transcribe it", () => attempt("resume_meeting", { folder: recording.folder })),
+        ),
+      ),
+    );
+  }
+
+  const openTasks = () => meetings.flatMap((entry) => tasksOf(entry.notes).filter((task) => !task.done));
+
+  function drawList() {
+    fill(
+      tabline,
+      meetings.length > 0 &&
+        tabs(
+          "View",
+          [
+            ["meetings", "All meetings"],
+            ["tasks", "Action items", openTasks().length],
+          ],
+          view,
+          (next) => {
+            view = next;
+            drawContent();
+          },
+        ),
+    );
+    drawContent();
+  }
+
+  function drawContent() {
+    if (meetings.length === 0) {
+      fill(
+        list,
+        !state.meeting.recording &&
+          h(
+            "div",
+            { class: "empty" },
+            h("h2", {}, "Record a call without a bot"),
+            h("p", {}, "Bolo records your microphone and what the computer plays, so it works with Zoom, Meet, Teams, WhatsApp and anything else you can hear."),
+            h("p", {}, "Afterwards you see who spoke when, what was decided and who promised what. All of it stays on this computer."),
+          ),
+      );
+    } else if (view === "tasks") {
+      drawTasks();
+    } else {
+      drawMeetings();
     }
   }
 
-  function drawOptions() {
-    const { meetings } = state.config;
-    const speakers = state.models.find((model) => model.id === "speakers");
-    const set = (name) => (value) => saveConfig((config) => (config.meetings[name] = value)).catch(drawOptions);
+  function drawMeetings() {
+    const rows = meetings.map((entry) => {
+      const { voices = [], strip = [] } = overviews[entry.id] ?? {};
+      const left = tasksOf(entry.notes).filter((task) => !task.done).length;
+      const canvas = h("canvas", { "aria-hidden": "true" });
+      // Teal is the user, also in a meeting where they did not speak.
+      const tones = voices[0] === "Me" ? TONES : TONES.slice(1);
+      const row = h(
+        "button",
+        { type: "button", class: "meeting", onClick: () => open("meetings", entry.id) },
+        h(
+          "span",
+          { class: "meeting-what" },
+          h("strong", { dir: "auto" }, entry.title),
+          h(
+            "span",
+            { class: "facts" },
+            [`${day(entry.created_ms)}, ${time(entry.created_ms)}`, length(entry.duration_ms), voices.length > 0 && voices.map(spokenName).join(", ")]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ),
+        canvas,
+        h("span", { class: "meeting-tasks" }, left > 0 ? `${left} open` : ""),
+      );
+      return { row, draw: () => drawStrip(canvas, strip, tones) };
+    });
     fill(
-      options,
-      row(
-        "Record the other side",
-        "Captures what your computer plays, so their voices are recorded too.",
-        toggle("Record the other side", meetings.capture_system_audio, set("capture_system_audio")),
-      ),
-      row(
-        "Write notes afterwards",
-        "A summary with decisions and action items, written by the language model on this computer.",
-        toggle("Write notes afterwards", meetings.summarize, set("summarize")),
-      ),
-      row(
-        "Your name",
-        "So the notes can say who promised what. Like everything else, it stays on this computer.",
-        h("input", {
-          type: "text",
-          value: meetings.my_name,
-          placeholder: state.account_name ?? "Me",
-          "aria-label": "Your name in the notes",
-          maxLength: 40,
-          onChange: (event) => set("my_name")(event.target.value.trim()),
-        }),
-      ),
-      row(
-        "Tell the others apart",
-        speakers?.installed
-          ? "Labels remote voices as Speaker 1, Speaker 2 and so on."
-          : `Labels remote voices as Speaker 1, Speaker 2 and so on. Needs a ${megabytes(speakers.bytes)} model.`,
-        speakers?.installed
-          ? toggle("Tell the others apart", meetings.detect_speakers, set("detect_speakers"))
-          : h(
-              "button",
-              { type: "button", class: "button", onClick: () => attempt("install_model", { id: "speakers" }) },
-              state.install?.wanted === "speakers" ? "Downloading…" : "Download",
-            ),
-      ),
-      row(
-        "Keep the recordings",
-        "Off deletes the audio once the transcript is saved.",
-        toggle("Keep the recordings", meetings.keep_audio, set("keep_audio")),
-      ),
+      list,
+      rows.map(({ row }) => row),
     );
+    redraw = () => rows.forEach(({ draw }) => draw());
+    redraw();
   }
 
-  async function drawPast() {
-    const [entries, unfinished] = await Promise.all([
-      call("list_history", { search: "", kind: "meeting", limit: 30, offset: 0 }),
-      call("unfinished_meetings"),
-    ]);
+  function drawTasks() {
+    redraw = () => {};
+    const groups = meetings.map((entry) => [entry, tasksOf(entry.notes)]).filter(([, tasks]) => tasks.length > 0);
+    // Meetings with something left to do come first.
+    const isOpen = ([, tasks]) => tasks.some((task) => !task.done);
     fill(
-      waiting,
-      ...unfinished.map((recording) =>
+      list,
+      groups.length === 0 && h("div", { class: "empty" }, h("p", {}, "No meeting has any action items.")),
+      [...groups.filter(isOpen), ...groups.filter((group) => !isOpen(group))].map(([entry, tasks]) =>
         h(
           "section",
-          { class: "sheet waiting" },
-          h(
-            "p",
-            {},
-            `A recording from ${when(recording.created_ms)} (${length(recording.duration_ms)}) was never transcribed.`,
-          ),
+          { class: "task-group" },
           h(
             "button",
-            {
-              type: "button",
-              class: "button",
-              onClick: () => attempt("resume_meeting", { folder: recording.folder }),
-            },
-            "Transcribe it",
+            { type: "button", class: "task-meeting", onClick: () => open("meetings", entry.id) },
+            h("strong", { dir: "auto" }, entry.title),
+            h("span", { class: "facts" }, day(entry.created_ms)),
           ),
-        ),
-      ),
-    );
-    fill(
-      past,
-      ...entries.map((entry) =>
-        h(
-          "article",
-          { class: "entry" },
-          h(
-            "button",
-            { type: "button", class: "entry-open", onClick: () => open("history", entry.id) },
-            h("strong", { dir: "auto" }, icon("meetings", 16), entry.title),
-            h("span", { class: "entry-text", dir: "auto" }, entry.final_text || "(nothing was said)"),
-            h("span", { class: "entry-facts" }, `${when(entry.created_ms)}, ${length(entry.duration_ms)}`),
-          ),
+          h("ul", { class: "tasks" }, tasks.map((task) => taskItem(entry, task, drawList))),
         ),
       ),
     );
   }
 
-  drawStage();
+  async function load() {
+    const [entries, unfinished, found] = await Promise.all([
+      call("list_history", { search: "", kind: "meeting", limit: MOST, offset: 0 }),
+      call("unfinished_meetings"),
+      call("meeting_overviews"),
+    ]);
+    meetings = entries;
+    overviews = found;
+    drawWaiting(unfinished);
+    drawList();
+  }
+
+  drawHead();
+  drawLive();
   drawWork();
-  drawOptions();
-  drawPast();
+  load();
+
+  const resized = new ResizeObserver(() => redraw());
+  resized.observe(list);
   const stops = [
     watch("meeting", () => {
-      drawStage();
+      drawLive();
       drawWork();
       if (["done", "failed"].includes(state.meeting.work.state)) {
-        drawPast();
+        load();
       }
     }),
-    watch("meeting-level", (levels) => {
-      if (meters) {
-        meters.mine.setLevel(levels.microphone);
-        meters.theirs.setLevel(levels.system);
-        meters.time.textContent = clock(levels.seconds * 1000);
-      }
+    watch("history", load),
+    watch("config", () => {
+      drawWork();
+      redraw();
     }),
-    watch("models", drawOptions),
-    watch("install", drawOptions),
   ];
-  return () => stops.forEach((stop) => stop());
+  return () => {
+    stopLive?.();
+    resized.disconnect();
+    stops.forEach((stop) => stop());
+  };
+}
+
+/** A meeting while it is recorded. Returns what ends the view. */
+function recordingView(container, attempt) {
+  const { recording } = state.meeting;
+  const elapsed = h("time", {}, "0:00");
+  const strip = h("canvas", { "aria-hidden": "true" });
+  const flags = h("div", { class: "live-flags" });
+  const warning = h("p", { class: "notice" }, recording.notice);
+  const boosted = h("span", { class: "facts" });
+  const lane = (name, tone) => {
+    const canvas = h("canvas", { "aria-hidden": "true" });
+    const share = h("span", {});
+    return { name, canvas, share, wave: null, tone, spoken: 0, heard: 0 };
+  };
+  const mine = lane("You", "--voice-0");
+  const theirs = lane("The others", "--voice-1");
+  const lanes = [recording.microphone && mine, recording.system && theirs].filter(Boolean);
+
+  /** For each second: 0 for nobody, 1 for the user, 2 for the others. */
+  let seconds = [];
+  let marks = [...(recording.marks ?? [])];
+  let now = 0;
+  let last = 0;
+
+  const title = h("input", {
+    type: "text",
+    class: "title-input",
+    value: recording.title,
+    "aria-label": "Title of the meeting",
+    maxLength: 120,
+    dir: "auto",
+    onChange: (event) => attempt("set_meeting_title", { title: event.target.value.trim() || recording.title }),
+    onKeydown: (event) => event.key === "Enter" && event.target.blur(),
+  });
+
+  fill(
+    container,
+    h(
+      "div",
+      { class: "live-head" },
+      h("span", { class: "live-dot", "aria-hidden": "true" }),
+      title,
+      elapsed,
+      button("Mark this moment", mark, { symbol: "flag", title: "Finds this place again in the transcript" }),
+      button("End meeting", () => attempt("stop_meeting"), { kind: "primary" }),
+    ),
+    h(
+      "div",
+      { class: "live-lanes" },
+      lanes.map(({ name, share, canvas, tone }) => [
+        h("div", { class: "lane-name", vars: { "--voice": `var(${tone})` } }, h("strong", {}, name), share),
+        canvas,
+      ]),
+      h("div", { class: "lane-name" }, h("span", {}, "So far")),
+      h("div", { class: "live-strip" }, strip, flags),
+    ),
+    h("div", { class: "live-foot" }, warning, boosted, h("span", { class: "facts" }, recording.system ? "Everything the computer plays is recorded. Let everyone know." : "Only your microphone is recorded.")),
+  );
+  for (const each of lanes) {
+    each.wave = createWave(each.canvas, { tone: each.tone });
+    each.wave.listen();
+  }
+
+  async function mark() {
+    const at = await attempt("mark_meeting");
+    if (at !== null) {
+      marks.push(at);
+      drawStripNow();
+      toast(`Marked at ${clock(at)}`);
+    }
+  }
+
+  function drawStripNow() {
+    // A short meeting does not stretch over the whole width.
+    const parts = [...seconds, ...Array(Math.max(0, 120 - seconds.length)).fill(0)];
+    drawStrip(strip, parts, ["--voice-0", "--voice-1"]);
+    fill(
+      flags,
+      marks.map((at) => h("span", { class: "mark-flag", title: `Marked at ${clock(at)}`, vars: { "--at": at / 1000 / parts.length } })),
+    );
+  }
+
+  function drawShares() {
+    const total = mine.spoken + theirs.spoken;
+    for (const each of lanes) {
+      each.share.textContent = total > 5 ? `${Math.round((each.spoken / total) * 100)}%` : "";
+    }
+  }
+
+  /** Better now than after an hour. */
+  function drawWarning() {
+    warning.textContent = recording.notice || (
+      recording.microphone && now > SILENT_S && mine.heard === 0
+        ? "Nothing has come from your microphone so far. Is it muted?"
+        : recording.system && now > 60 && theirs.heard === 0
+          ? "The computer has not played anything so far. Are the others on another device?"
+          : ""
+    );
+  }
+
+  function onLevels({ seconds: at, microphone, system, boost }) {
+    const step = Math.min(1, Math.max(0, at - now));
+    now = at;
+    elapsed.textContent = clock(at * 1000);
+    for (const [each, level] of [
+      [mine, microphone],
+      [theirs, system],
+    ]) {
+      each.wave?.push(level);
+      if (level > 0.03) {
+        each.heard = at;
+      }
+      if (level > VOICE) {
+        each.spoken += step;
+      }
+    }
+    boosted.textContent = boost >= 3 ? `Your microphone is quiet, boosted by ${Math.round(boost)} dB.` : "";
+    const index = Math.floor(at);
+    const loudest = microphone >= system ? 1 : 2;
+    const voice = Math.max(microphone, system) > VOICE ? loudest : 0;
+    while (seconds.length <= index) {
+      seconds.push(0);
+    }
+    seconds[index] ||= voice;
+    if (index !== last) {
+      last = index;
+      drawStripNow();
+      drawShares();
+      drawWarning();
+    }
+  }
+
+  // The window may have been closed for a while.
+  call("meeting_so_far").then((past) => {
+    if (past.length > seconds.length) {
+      seconds = past.map(([microphone, system]) => (Math.max(microphone, system) > VOICE ? (microphone >= system ? 1 : 2) : 0));
+      mine.spoken = seconds.filter((voice) => voice === 1).length;
+      theirs.spoken = seconds.filter((voice) => voice === 2).length;
+      mine.heard = seconds.lastIndexOf(1) + 1;
+      theirs.heard = seconds.lastIndexOf(2) + 1;
+    }
+    drawStripNow();
+    drawShares();
+  });
+
+  const stop = watch("meeting-level", onLevels);
+  return () => {
+    stop();
+    lanes.forEach(({ wave }) => wave.stop());
+    container.replaceChildren();
+  };
 }

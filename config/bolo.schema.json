@@ -30,6 +30,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "boost": {
+          "default": true,
+          "description": "Make a quiet voice louder before it is written down. One that is loud\nenough is left alone.",
+          "type": "boolean"
+        },
         "max_seconds": {
           "default": 600,
           "description": "Recording stops by itself after this long.",
@@ -44,6 +49,11 @@
             "string",
             "null"
           ]
+        },
+        "raise_input_volume": {
+          "default": false,
+          "description": "For the boost, also raise the microphone's input volume in the system while\nit records a dictation. Afterwards it goes back.",
+          "type": "boolean"
         },
         "sounds": {
           "default": true,
@@ -192,13 +202,13 @@
     "InterfaceConfig": {
       "properties": {
         "glass": {
-          "default": true,
-          "description": "Show the wallpaper softly through the window, and the colours of the\nscreen through the mini. Off uses plain colours.",
+          "default": false,
+          "description": "Let the colours of the screen shine through the mini.",
           "type": "boolean"
         },
         "live_preview": {
           "default": true,
-          "description": "Show the words so far while recording. Only the orb does.",
+          "description": "Show the words so far while recording. Only the bar does.",
           "type": "boolean"
         },
         "overlay": {
@@ -452,12 +462,12 @@
       "oneOf": [
         {
           "const": "orb",
-          "description": "A glowing ball, and below it the words so far.",
+          "description": "A bar at the edge of the screen with the voice, the mode, the time and the\nwords so far. It took the place of a glowing ball and keeps its name in the\nsettings, so that Bolo 0.3 can still read them.",
           "type": "string"
         },
         {
           "const": "mini",
-          "description": "A small oval with a few bars: green while you speak, blue while it works,\nred when something went wrong.",
+          "description": "A small oval with a few bars: marigold while you speak, white while it\nworks, red when something went wrong.",
           "type": "string"
         }
       ]
@@ -628,8 +638,10 @@
       "$ref": "#/$defs/AudioConfig",
       "default": {
         "auto_stop_silence_ms": 0,
+        "boost": true,
         "max_seconds": 600,
         "microphone": null,
+        "raise_input_volume": false,
         "sounds": true
       }
     },
@@ -653,7 +665,7 @@
     "interface": {
       "$ref": "#/$defs/InterfaceConfig",
       "default": {
-        "glass": true,
+        "glass": false,
         "live_preview": true,
         "overlay": "top",
         "overlay_design": "orb",
@@ -830,6 +842,30 @@
         },
         {
           "apps": [],
+          "context": "none",
+          "description": "A clear task for a coding agent such as Claude Code, Codex or Cursor.",
+          "examples": [
+            {
+              "spoken": "footer ka logo zara chhota kar do",
+              "written": "Make the logo in the footer a little smaller."
+            },
+            {
+              "spoken": "gallery khulne mein der lagti hai dekho ke tasweerein waja hain ya database",
+              "written": "Investigate why the gallery opens slowly and whether the images or the database are responsible."
+            },
+            {
+              "spoken": "order form mein postcode lazmi hona chahiye agar khali ho to lal nishan dikhao label ko mat chherna",
+              "written": "Require a postcode on the order form. Show a red indicator when it is empty.\n\nConstraints:\n- Leave the label unchanged."
+            }
+          ],
+          "id": "agent",
+          "keep_language": false,
+          "kind": "rewrite",
+          "name": "Agent prompt",
+          "prompt": "Rewrite the dictated request as a prompt for a coding agent, in English. Be an editor, not a planner. Preserve the task, numbers, identifiers and limits. Keep possible causes as alternatives. A question asks for investigation, not implementation.\n\nStart with the goal. Use bullets if there are several requested changes. Put explicit prohibitions under Constraints; \"mat chherna\" means \"leave unchanged\". A simple request needs just one sentence. Include only what the speaker asked for, with no solution or commentary."
+        },
+        {
+          "apps": [],
           "context": "selection",
           "description": "Select text, then say how to change it.",
           "examples": [],
@@ -888,7 +924,7 @@
       }
     },
     "version": {
-      "default": 3,
+      "default": 4,
       "format": "uint32",
       "minimum": 0,
       "type": "integer"

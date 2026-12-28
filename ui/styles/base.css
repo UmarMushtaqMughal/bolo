@@ -1,40 +1,51 @@
-/* Shared by the main window and the overlay.
-   Colours come from the app's mark: teal bowl, cream stroke, marigold dot. */
+/* Shared by all pages: colours, type and the mark.
+
+   The interface is grey. Colour always means something: teal is what is chosen
+   and what is yours, marigold is a voice right now, red is a problem. The other
+   voices of a meeting have colours of their own. */
 
 :root {
   color-scheme: light dark;
 
-  --ink: light-dark(#0e2a2b, #f4f1e8);
-  --ink-soft: light-dark(rgb(14 42 43 / 74%), rgb(244 241 232 / 72%));
-  --ink-faint: light-dark(rgb(14 42 43 / 58%), rgb(244 241 232 / 54%));
+  /* The page, and what lies beside, in and above it. --ground is also in
+     windows.rs. */
+  --ground: light-dark(#ffffff, #161918);
+  --side: light-dark(#f3f5f4, #101312);
+  --well: light-dark(#f7f8f8, #1b1f1e);
+  --raised: light-dark(#ffffff, #212625);
+  --hover: light-dark(rgb(20 32 29 / 5%), rgb(233 237 235 / 6%));
+  --pressed: light-dark(rgb(20 32 29 / 9%), rgb(233 237 235 / 11%));
+  --line: light-dark(#e3e8e6, #292f2d);
+  --line-strong: light-dark(#cad2cf, #3d4542);
 
-  --marigold: #ffb22c;
-  --on-marigold: #251800;
-  --marigold-text: light-dark(#8a5200, #ffc45c);
-  --teal: light-dark(#0b7667, #63d2bc);
-  --alert: light-dark(#b3331b, #ff9e87);
+  --ink: light-dark(#14201d, #e9edeb);
+  --ink-2: light-dark(#4f5d59, #a4aeaa);
+  --ink-3: light-dark(#61706b, #85908c);
 
-  /* Behind everything; also in windows.rs. */
-  --solid: light-dark(#e6eeeb, #10201f);
+  --teal: light-dark(#0b7667, #54c0ab);
+  --live: light-dark(#c27400, #ffb22c);
+  --live-text: light-dark(#8a5200, #ffc45c);
+  --alert: light-dark(#b3261e, #ff8f7d);
 
-  --sheet: light-dark(rgb(255 255 255 / 52%), rgb(255 255 255 / 5.5%));
-  --sheet-raised: light-dark(rgb(255 255 255 / 74%), rgb(255 255 255 / 10%));
-  --sheet-sunken: light-dark(rgb(14 42 43 / 5%), rgb(0 0 0 / 20%));
-  --sheet-hover: light-dark(rgb(255 255 255 / 66%), rgb(255 255 255 / 8.5%));
-  --edge: light-dark(rgb(14 42 43 / 11%), rgb(255 255 255 / 11%));
-  /* Glass catches light along its upper edge. */
-  --glint: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 26%));
-  --lift: light-dark(
-    0 10px 30px -14px rgb(14 42 43 / 28%),
-    0 14px 36px -16px rgb(0 0 0 / 62%)
-  );
+  /* The people in a meeting. The first one is the user. */
+  --voice-0: var(--teal);
+  --voice-1: light-dark(#2f6fc4, #6aa5ee);
+  --voice-2: light-dark(#b4532a, #ec8f66);
+  --voice-3: light-dark(#7b52b9, #b394ea);
+  --voice-4: light-dark(#b03a72, #ea86b2);
+  --voice-5: light-dark(#5d7a1f, #a9c260);
+
+  /* Only for what floats above the page. */
+  --shadow:
+    0 8px 28px -6px light-dark(rgb(20 32 29 / 22%), rgb(0 0 0 / 60%)),
+    0 1px 3px light-dark(rgb(20 32 29 / 10%), rgb(0 0 0 / 40%));
 
   --text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
   --urdu: "Jameel Noori Nastaleeq", "Noto Nastaliq Urdu", "Urdu Typesetting", "Segoe UI", serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 
-  --quick: 140ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  --quick: 120ms ease-out;
 }
 
 :root[data-theme="light"] {
@@ -64,7 +75,7 @@ body {
 
 body {
   color: var(--ink);
-  font: 400 14px/1.5 var(--text);
+  font: 400 13px/1.5 var(--text);
   overflow: hidden;
   cursor: default;
   -webkit-user-select: none;
@@ -80,20 +91,21 @@ h1,
 h2,
 h3,
 ul,
+ol,
 figure {
   margin: 0;
   padding: 0;
 }
 
-ul {
+ul,
+ol {
   list-style: none;
 }
 
-/* The mark: the letter be as a bowl with its dot, and sound rising from it.
-   --level (0 to 1) lights the arcs one after the other. */
+/* The mark: the letter be as a bowl with its dot, and sound rising from it. */
 .mark {
-  --level: 0;
   display: block;
+  flex: none;
   overflow: visible;
 }
 
@@ -103,55 +115,8 @@ ul {
   stroke-linecap: round;
 }
 
-.mark .arc {
-  opacity: 0.16;
-  transition: opacity 90ms linear;
-}
-
 .mark .dot {
-  fill: var(--marigold);
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: scale(calc(1 + var(--level) * 0.45));
-}
-
-.mark[data-state="listening"] .arc-1 {
-  opacity: clamp(0.18, calc((var(--level) - 0.04) * 6), 1);
-}
-
-.mark[data-state="listening"] .arc-2 {
-  opacity: clamp(0.14, calc((var(--level) - 0.3) * 5), 1);
-}
-
-.mark[data-state="listening"] .arc-3 {
-  opacity: clamp(0.1, calc((var(--level) - 0.58) * 5), 1);
-}
-
-.mark[data-state="working"] .arc {
-  animation: rise 1.05s ease-in-out infinite;
-}
-
-.mark[data-state="working"] .arc-2 {
-  animation-delay: 0.14s;
-}
-
-.mark[data-state="working"] .arc-3 {
-  animation-delay: 0.28s;
-}
-
-.mark[data-state="problem"] .dot {
-  fill: var(--alert);
-}
-
-@keyframes rise {
-  0%,
-  70%,
-  100% {
-    opacity: 0.14;
-  }
-  30% {
-    opacity: 0.95;
-  }
+  fill: var(--live);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -161,9 +126,5 @@ ul {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-
-  .mark[data-state="working"] .arc {
-    opacity: 0.6;
   }
 }

@@ -1,10 +1,10 @@
 // Asks whether to install a new version and shows what is new in it.
 
 import { call, on } from "./bridge.js";
-import { fill, h, iconButton } from "./dom.js";
-import { dress } from "./glass.js";
+import { button, fill, h, iconButton } from "./dom.js";
 import { markdown } from "./markdown.js";
 import { createMark } from "./mark.js";
+import { dress } from "./theme.js";
 
 const offer = document.getElementById("offer");
 const { config, version, update } = await call("snapshot");
@@ -47,8 +47,8 @@ function drawFoot() {
             { type: "button", class: "link", onClick: () => call("answer_update", { answer: "skip" }) },
             "Skip this version",
           ),
-          h("button", { type: "button", class: "button", onClick: later }, "Later"),
-          h("button", { type: "button", class: "button primary", onClick: install }, "Install now"),
+          button("Later", later),
+          button("Install now", install, { kind: "primary" }),
         ),
   );
 }
@@ -60,7 +60,7 @@ function draw() {
     h(
       "div",
       { class: "offer-head", "data-tauri-drag-region": true },
-      createMark(26).element,
+      createMark(20),
       h("span", {}, "Bolo"),
       iconButton("close", "Later", later),
     ),
@@ -70,7 +70,7 @@ function draw() {
       h("h1", {}, `Bolo ${release.version} is ready`),
       h("p", {}, `You have ${version}. Installing takes a few seconds and keeps your settings, history and models.`),
     ),
-    h("section", { class: "sheet", tabIndex: 0, "aria-label": "What is new" }, markdown(release.notes || "No description.")),
+    h("section", { class: "offer-news", tabIndex: 0, "aria-label": "What is new" }, markdown(release.notes || "No description.")),
     foot,
   );
   drawFoot();
@@ -94,7 +94,7 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-await dress(config.interface);
+dress(config.interface);
 draw();
 // A hidden page gets no animation frames, so a moment has to do.
 setTimeout(() => call("reveal_update"), 90);

@@ -13,7 +13,6 @@ pub mod pane;
 mod rights;
 pub mod screen;
 mod selection;
-mod wallpaper;
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -37,7 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use bolo_core::config::InsertMethod;
 
 use crate::{
-    AppInfo, Connection, Desktop, InsertOptions, Permission, PermissionState, PlatformError, Result,
+    AppInfo, Connection, Desktop, InputVolume, InsertOptions, Permission, PermissionState, PlatformError,
+    Result,
 };
 
 pub use hotkeys::Hotkeys;
@@ -122,8 +122,10 @@ impl Desktop for WindowsDesktop {
         } else {
             microphone_access()
         };
-        let level = microphone::default_level();
-        let silenced = level.is_some_and(|level| level.muted || level.volume < 0.02);
+        let level = microphone::volume(None);
+        let silenced = level
+            .as_ref()
+            .is_some_and(|level| level.is_muted || level.share < 0.02);
         vec![
             Permission {
                 id: "microphone",
@@ -147,22 +149,22 @@ impl Desktop for WindowsDesktop {
             Permission {
                 id: "microphone-level",
                 name: "Microphone level",
-                state: match level {
+                state: match &level {
                     None => PermissionState::Unknown,
                     Some(_) if silenced => PermissionState::Denied,
                     Some(_) => PermissionState::Granted,
                 },
                 explanation: match level {
                     None => "No microphone is connected.".into(),
-                    Some(level) if level.muted => "The microphone is muted in Windows. Press the \
+                    Some(level) if level.is_muted => "The microphone is muted in Windows. Press the \
                                                    mute key on your keyboard, or unmute it in \
                                                    Settings → System → Sound."
                         .into(),
                     Some(level) if silenced => format!(
                         "The input volume is {:.0}%. Raise it in Settings → System → Sound.",
-                        level.volume * 100.0
+                        level.share * 100.0
                     ),
-                    Some(level) => format!("Not muted, input volume {:.0}%.", level.volume * 100.0),
+                    Some(level) => format!("Not muted, input volume {:.0}%.", level.share * 100.0),
                 },
                 action: Some("Open settings"),
             },
@@ -287,8 +289,12 @@ impl Desktop for WindowsDesktop {
         Some(network::connections())
     }
 
-    fn wallpaper(&self, width: u32, height: u32) -> Option<Vec<[u8; 3]>> {
-        wallpaper::pixels(width, height)
+    fn input_volume(&self, microphone: Option<&str>) -> Option<InputVolume> {
+        microphone::volume(microphone)
+    }
+
+    fn set_input_volume(&self, device: &str, decibels: f32) -> bool {
+        microphone::set_volume(device, decibels)
     }
 }
 

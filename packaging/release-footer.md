@@ -1,13 +1,5 @@
 ### Install or update
 
-```powershell
-irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1 | iex
-```
+Download the Windows x64 ZIP and its checksum from this release, then extract it into a single folder. Quit the previous Bolo from its tray menu before starting the new one. The regular installation keeps your existing settings, history and models.
 
-or as a Windows package (MSIX), which asks an administrator once to trust Bolo's certificate:
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1))) -Msix
-```
-
-By hand: open `Bolo.cer`, *Install Certificate*, *Local Machine*, *Place all certificates in the following store*, *Trusted People*. Then open `bolo-windows-x64.msix`. [More about it](https://github.com/therajpoots/bolo#as-a-windows-package-msix)
+For build and installation instructions, see the [README on the redesign branch](https://github.com/UmarMushtaqMughal/bolo/tree/redesign#install-on-windows-10-or-11).

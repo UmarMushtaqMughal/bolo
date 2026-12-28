@@ -82,6 +82,19 @@ pub struct AppInfo {
     pub bounds: (i32, i32, i32, i32),
 }
 
+/// How loud a microphone is set in the system.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputVolume {
+    /// The system's own name for the microphone.
+    pub device: String,
+    /// From 0.0 to 1.0, as the system shows it to the user.
+    pub share: f32,
+    pub decibels: f32,
+    /// It goes up to here. 0 dB is what the microphone delivers by itself.
+    pub most_decibels: f32,
+    pub is_muted: bool,
+}
+
 /// One TCP socket of some process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
@@ -199,6 +212,17 @@ pub trait Desktop: Send + Sync {
 
     fn set_start_with_system(&self, enabled: bool) -> Result<()>;
 
+    /// The volume of a microphone, by its id in `bolo_audio` or by the system's own
+    /// name, or of the default one. `None` where the system does not tell.
+    fn input_volume(&self, _microphone: Option<&str>) -> Option<InputVolume> {
+        None
+    }
+
+    /// Set it. `device` is that of [`InputVolume`]. Returns whether that worked.
+    fn set_input_volume(&self, _device: &str, _decibels: f32) -> bool {
+        false
+    }
+
     /// Show a file in the system's file manager.
     fn reveal(&self, path: &std::path::Path);
 
@@ -208,12 +232,6 @@ pub trait Desktop: Send + Sync {
     /// Every TCP socket on this computer, or `None` if the system does not say
     /// which process it belongs to.
     fn connections(&self) -> Option<Vec<Connection>>;
-
-    /// The desktop wallpaper scaled to a few pixels, as rows of red, green and
-    /// blue. `None` when there is none or the system blurs windows by itself.
-    fn wallpaper(&self, _width: u32, _height: u32) -> Option<Vec<[u8; 3]>> {
-        None
-    }
 }
 
 pub fn desktop() -> NativeDesktop {

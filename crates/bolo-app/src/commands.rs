@@ -1,5 +1,6 @@
 //! Functions the pages can call.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -13,22 +14,23 @@ use bolo_core::hardware::{self, Hardware, Recommendation};
 use bolo_core::history::{Entry, EntryKind, Statistics, TimedText};
 use bolo_core::modes::{self, Mode, ModeKind};
 use bolo_core::rewrite::{self, Outcome};
+use bolo_core::talk::Overview;
 use bolo_core::{notes, prompt, Config};
 use bolo_platform::{Permission, Shortcut};
 use bolo_runtime::files::Job;
 use bolo_runtime::language::{LanguageService, LanguageStatus};
-use bolo_runtime::meeting::Recording;
+use bolo_runtime::meeting::{self, Loudness, Recording};
+use bolo_runtime::microphone::MicrophoneTest;
 use bolo_runtime::setup::{self, Item};
 use bolo_runtime::speech::SpeechStatus;
 use serde::Serialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::meetings::{self, MeetingStatus};
 use crate::state::{lock, AppState, Errand};
 use crate::updates::{self, Answer as UpdateAnswer, UpdateStatus};
-use crate::windows::Placement;
-use crate::{downloads, glass, overlay, windows};
+use crate::{downloads, overlay, windows};
 
 type App<'a> = State<'a, Arc<AppState>>;
 type Answer<T> = Result<T, String>;
@@ -52,6 +54,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         try_mode,
         list_history,
         open_entry,
+        rename_entry,
+        rename_speaker,
+        save_notes,
+        recording_loudness,
         delete_entry,
         clear_history,
         statistics,
@@ -64,6 +70,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         retry_job,
         clear_jobs,
         start_meeting,
+        set_meeting_title,
+        mark_meeting,
+        meeting_so_far,
+        meeting_overviews,
         stop_meeting,
         cancel_meeting,
         resume_meeting,
@@ -74,6 +84,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cancel_install,
         remove_model,
         microphones,
+        microphone_status,
+        start_microphone_test,
+        stop_microphone_test,
         permissions,
         open_permission,
         restart_as_administrator,
@@ -85,7 +98,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         reveal_update,
         answer_update,
         open_release,
-        backdrop,
         window_action,
     ]
 }
@@ -259,6 +271,10 @@ fn list_history(
 struct OpenEntry {
     entry: Entry,
     segments: Vec<TimedText>,
+    /// Moments the user marked, in milliseconds.
+    marks: Vec<i64>,
+    /// Whether the recording of a meeting is still there.
+    recording: bool,
 }
 
 #[tauri::command(async)]
@@ -269,17 +285,77 @@ fn open_entry(state: App, id: i64) -> Answer<OpenEntry> {
         .map_err(sentence)?
         .ok_or("That entry was deleted.")?;
     let segments = history.segments(id).map_err(sentence)?;
-    Ok(OpenEntry { entry, segments })
+    let marks = history.marks(id).map_err(sentence)?;
+    Ok(OpenEntry {
+        recording: meeting::has_recording(&state.paths, &entry),
+        entry,
+        segments,
+        marks,
+    })
 }
 
 #[tauri::command(async)]
+fn rename_entry(state: App, id: i64, title: String) -> Answer<()> {
+    lock(&state.history).set_title(id, title.trim()).map_err(sentence)
+}
+
+#[tauri::command(async)]
+fn rename_speaker(state: App, id: i64, from: String, to: String) -> Answer<()> {
+    let to = to.trim();
+    if to.is_empty() {
+        return Err("A name is needed.".into());
+    }
+    if from == "Me" || to.eq_ignore_ascii_case("Me") {
+        return Err("Me is reserved for your own microphone.".into());
+    }
+    lock(&state.history)
+        .rename_speaker(id, &from, to)
+        .map_err(sentence)
+}
+
+#[tauri::command(async)]
+fn save_notes(state: App, id: i64, notes: String) -> Answer<()> {
+    lock(&state.history).set_notes(id, &notes).map_err(sentence)
+}
+
+/// How loud each side of a meeting was over time. Nothing without a recording.
+#[tauri::command(async)]
+fn recording_loudness(state: App, id: i64) -> Answer<Option<Loudness>> {
+    let entry = lock(&state.history).get(id).map_err(sentence)?;
+    Ok(entry.and_then(|entry| meeting::loudness(&state.paths, &entry)))
+}
+
+/// A meeting takes its recording with it.
+#[tauri::command(async)]
 fn delete_entry(state: App, id: i64) -> Answer<()> {
-    lock(&state.history).delete(id).map_err(sentence)
+    let history = lock(&state.history);
+    let entry = history.get(id).map_err(sentence)?;
+    history.delete(id).map_err(sentence)?;
+    if let Some(entry) = entry {
+        meeting::delete(&state.paths, &entry);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
 fn clear_history(state: App) -> Answer<()> {
-    lock(&state.history).clear().map_err(sentence)
+    let history = lock(&state.history);
+    let mut recordings = Vec::new();
+    loop {
+        let page = history
+            .list("", Some(EntryKind::Meeting), 200, recordings.len() as u32)
+            .map_err(sentence)?;
+        if page.is_empty() {
+            break;
+        }
+        recordings.extend(page);
+    }
+    history.clear().map_err(sentence)?;
+    drop(history);
+    for recording in recordings {
+        meeting::delete(&state.paths, &recording);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -380,6 +456,30 @@ fn start_meeting(state: App, title: String) -> Answer<()> {
 }
 
 #[tauri::command(async)]
+fn set_meeting_title(state: App, title: String) -> Answer<()> {
+    meetings::set_title(&state, &title)
+}
+
+/// Returns the moment that was marked, in milliseconds.
+#[tauri::command(async)]
+fn mark_meeting(state: App) -> Answer<i64> {
+    meetings::mark(&state)
+}
+
+/// The loudest moment of both sides in every second of the meeting that is being
+/// recorded.
+#[tauri::command(async)]
+fn meeting_so_far(state: App) -> Vec<(f32, f32)> {
+    state.meetings.so_far()
+}
+
+/// Who speaks when in every meeting, by the id of its entry.
+#[tauri::command(async)]
+fn meeting_overviews(state: App) -> Answer<HashMap<i64, Overview>> {
+    lock(&state.history).overviews().map_err(sentence)
+}
+
+#[tauri::command(async)]
 fn stop_meeting(state: App) -> Answer<()> {
     meetings::stop(&state)
 }
@@ -445,6 +545,60 @@ fn remove_model(state: App, id: String) -> Answer<()> {
 #[tauri::command(async)]
 fn microphones() -> Answer<Vec<InputDevice>> {
     capture::microphones().map_err(sentence)
+}
+
+#[derive(Serialize)]
+struct MicrophoneStatus {
+    /// The input volume in the system, from 0.0 to 1.0.
+    volume: f32,
+    muted: bool,
+}
+
+/// How the microphone is set in the system, where the system tells.
+#[tauri::command(async)]
+fn microphone_status(state: App) -> Option<MicrophoneStatus> {
+    let microphone = state.config().audio.microphone;
+    let volume = state.desktop.input_volume(microphone.as_deref())?;
+    Some(MicrophoneStatus {
+        volume: volume.share,
+        muted: volume.is_muted,
+    })
+}
+
+/// Even a crashed webview cannot leave the meter listening indefinitely.
+#[tauri::command(async)]
+fn start_microphone_test(app: AppHandle, state: App, id: u64) -> Answer<()> {
+    if !windows::is_main_visible(&app) {
+        return Err("Open Bolo to test the microphone.".into());
+    }
+    let mut slot = lock(&state.microphone_test);
+    if state.dictating.load(Ordering::SeqCst) || state.meetings.status().is_recording() {
+        return Err("Finish recording first.".into());
+    }
+    if slot.is_some() {
+        return Err("A microphone test is already running.".into());
+    }
+    *slot = Some(MicrophoneTest::start(
+        id,
+        &state.config().audio,
+        move |loudness| {
+            let _ = app.emit("microphone-test", loudness);
+        },
+    )?);
+    drop(slot);
+    let weak = Arc::downgrade(&state);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
+        if let Some(state) = weak.upgrade() {
+            state.end_test(Some(id));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn stop_microphone_test(state: App, id: u64) {
+    state.end_test(Some(id));
 }
 
 #[tauri::command(async)]
@@ -543,24 +697,6 @@ fn answer_update(state: App, answer: UpdateAnswer) -> Answer<()> {
 fn open_release(state: App) {
     if let Some(page) = updates::page(&state) {
         state.desktop.open_page(&page);
-    }
-}
-
-#[derive(Serialize)]
-struct Backdrop {
-    /// The system blurs what is behind the window, so there is no picture.
-    native: bool,
-    picture: Option<String>,
-    placement: Option<Placement>,
-}
-
-/// What shines through the glass of the window that asks.
-#[tauri::command(async)]
-fn backdrop(state: App, window: WebviewWindow, dark: bool) -> Backdrop {
-    Backdrop {
-        native: cfg!(target_os = "macos"),
-        picture: glass::backdrop(state.desktop.as_ref(), dark),
-        placement: windows::placement(&window),
     }
 }
 

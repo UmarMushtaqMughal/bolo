@@ -26,6 +26,7 @@ use bolo_engine::Device;
 use bolo_platform::{Action, AppInfo, Desktop, HotkeyEvent, InsertOptions, PlatformError};
 use serde::Serialize;
 
+use crate::boost::MicrophoneBoost;
 use crate::cue::{self, Cue};
 use crate::language::LanguageService;
 use crate::launcher::Launcher;
@@ -41,6 +42,9 @@ const TOO_SHORT_MS: i64 = 220;
 /// The microphone stays open this long, so the next dictation starts at once.
 const KEEP_MICROPHONE: Duration = Duration::from_secs(20);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+/// Until the voice of a quiet microphone is known, its sound is not passed on, but
+/// not longer than for so many samples.
+const HOLD_BACK: usize = 2 * bolo_audio::SAMPLE_RATE as usize;
 /// How often Bolo looks whether other programs have filled the graphics card.
 const CHECK_PLACE: Duration = Duration::from_secs(5);
 /// How often a full graphics card is looked at again.
@@ -74,6 +78,8 @@ pub enum Update {
     Level {
         level: f32,
         seconds: f32,
+        /// Decibels that are added to a quiet microphone.
+        boost: f32,
     },
     Preview {
         text: String,
@@ -140,6 +146,7 @@ impl Dictation {
             inputs.clone(),
         );
         let machine = Machine {
+            boost: MicrophoneBoost::new(Arc::clone(&services.desktop), &services.paths),
             services,
             observer,
             speech: speech.clone(),
@@ -292,6 +299,10 @@ struct Take {
     mode: Mode,
     app: Option<AppInfo>,
     audio: Vec<f32>,
+    /// The loudest sample, before the boost.
+    loudest: f32,
+    /// The audio waits until it is known how much boost the voice needs.
+    is_held: bool,
     /// Samples already passed to the worker.
     sent: usize,
     begun: bool,
@@ -335,6 +346,7 @@ struct Machine {
     takes: VecDeque<Take>,
     next_id: u64,
     microphone: Option<Capture>,
+    boost: MicrophoneBoost,
     microphone_idle_since: Instant,
     last_level: Instant,
     last_text: String,
@@ -402,7 +414,7 @@ impl Machine {
             Input::Cancel => self.cancel(""),
             Input::PasteLast => self.paste_last(),
             Input::SettingsChanged(hardware) => self.apply_settings(&hardware),
-            Input::Audio(samples) => self.on_audio(&samples),
+            Input::Audio(samples) => self.on_audio(samples),
             Input::AudioProblem(problem) => {
                 self.microphone = None;
                 if self.is_recording() {
@@ -568,6 +580,7 @@ impl Machine {
             self.fail(&mode.name, problem.to_string());
             return;
         }
+        self.boost.begin(&config.audio);
         if config.audio.sounds {
             cue::play(Cue::Start);
         }
@@ -576,10 +589,18 @@ impl Machine {
         self.next_id += 1;
         let mut audio = Vec::with_capacity(16_000 * 20);
         audio.append(&mut self.early);
+        let is_held = !self.boost.knows_voice();
+        if is_held {
+            self.boost.listen(&audio);
+        } else {
+            self.boost.make_up_early(&mut audio);
+        }
         self.takes.push_back(Take {
             id,
             app,
+            loudest: loudest(&audio),
             audio,
+            is_held,
             sent: 0,
             begun: false,
             stopped: false,
@@ -625,6 +646,15 @@ impl Machine {
         Ok(())
     }
 
+    /// It stays open for a while, but does not listen any more.
+    fn close_microphone(&mut self) {
+        if let Some(microphone) = &self.microphone {
+            microphone.pause();
+        }
+        self.boost.end();
+        self.microphone_idle_since = Instant::now();
+    }
+
     fn fail(&mut self, mode: &str, message: String) {
         if self.config().audio.sounds {
             cue::play(Cue::Problem);
@@ -634,19 +664,30 @@ impl Machine {
         self.report_speech();
     }
 
-    fn on_audio(&mut self, samples: &[f32]) {
+    fn on_audio(&mut self, mut samples: Vec<f32>) {
         if self.armed.is_some() {
-            self.early.extend_from_slice(samples);
+            self.early.append(&mut samples);
             return;
         }
         let now = Instant::now();
         let Some(take) = self.takes.back_mut().filter(|take| !take.stopped) else {
             return;
         };
-        take.audio.extend_from_slice(samples);
+        take.loudest = take.loudest.max(loudest(&samples));
+        if take.is_held {
+            self.boost.listen(&samples);
+            take.audio.extend_from_slice(&samples);
+            if self.boost.knows_voice() || take.audio.len() > HOLD_BACK {
+                take.is_held = false;
+                self.boost.make_up(&mut take.audio);
+            }
+        } else {
+            self.boost.process(&mut samples);
+            take.audio.extend_from_slice(&samples);
+        }
         if take
             .loudness
-            .feed(samples)
+            .feed(&samples)
             .iter()
             .any(|probability| *probability > 0.5)
         {
@@ -656,8 +697,12 @@ impl Machine {
         if now.duration_since(self.last_level) >= LEVEL_INTERVAL {
             self.last_level = now;
             // Speech is quiet on a linear scale; show it the way it is heard.
-            let level = (bolo_audio::rms(samples) * 9.0).min(1.0).powf(0.6);
-            (self.observer)(Update::Level { level, seconds });
+            let level = (bolo_audio::rms(&samples) * 9.0).min(1.0).powf(0.6);
+            (self.observer)(Update::Level {
+                level,
+                seconds,
+                boost: self.boost.total_db(),
+            });
         }
         self.pump();
     }
@@ -666,7 +711,7 @@ impl Machine {
     fn pump(&mut self) {
         let config = self.config();
         let model = self.speech.model();
-        let Some(take) = self.takes.front_mut() else {
+        let Some(take) = self.takes.front_mut().filter(|take| !take.is_held) else {
             return;
         };
         let Some(model) = model else { return };
@@ -697,10 +742,7 @@ impl Machine {
 
     fn stop(&mut self) {
         let config = self.config();
-        if let Some(microphone) = &self.microphone {
-            microphone.pause();
-        }
-        self.microphone_idle_since = Instant::now();
+        self.close_microphone();
         self.recording.store(false, Ordering::SeqCst);
         self.keys.hands_free = false;
         let desktop = Arc::clone(&self.services.desktop);
@@ -712,6 +754,8 @@ impl Machine {
             return;
         }
         take.stopped = true;
+        // Nobody was heard so far. Now the speech model has the last word.
+        take.is_held = false;
         if take.mode.context != ContextSource::None {
             take.context = Some(read_context(desktop, take.mode.context));
         }
@@ -725,10 +769,7 @@ impl Machine {
 
     fn cancel(&mut self, message: &str) {
         let was_recording = self.is_recording();
-        if let Some(microphone) = &self.microphone {
-            microphone.pause();
-        }
-        self.microphone_idle_since = Instant::now();
+        self.close_microphone();
         self.recording.store(false, Ordering::SeqCst);
         self.keys.hands_free = false;
         // While recording, only that recording is dropped. Otherwise everything
@@ -810,9 +851,7 @@ impl Machine {
         };
         if !take.stopped {
             // The recording was still running.
-            if let Some(microphone) = &self.microphone {
-                microphone.pause();
-            }
+            self.close_microphone();
             self.recording.store(false, Ordering::SeqCst);
             take.stopped = true;
         }
@@ -834,10 +873,16 @@ impl Machine {
     fn hand_over(&mut self, take: Take, heard: String, speech_ms: i64) {
         if heard.trim().is_empty() {
             // A working microphone always picks up some noise.
-            let silent = take.audio.iter().all(|sample| sample.abs() < 0.000_3);
-            if silent {
-                let problem = "Only silence came from the microphone. It is probably muted: check the \
-                               mute key and the sound settings.";
+            if take.loudest < 0.000_3 {
+                let microphone = self.config().audio.microphone;
+                let volume = self.services.desktop.input_volume(microphone.as_deref());
+                let problem = if volume.is_some_and(|volume| volume.is_muted) {
+                    "The microphone is muted in Windows. Press the mute key on your keyboard, or unmute \
+                     it in Settings → System → Sound."
+                } else {
+                    "Only silence came from the microphone. It is probably muted: check the mute key and \
+                     the sound settings."
+                };
                 self.fail(&take.mode.name, problem.into());
             } else {
                 self.stage(Stage::Dismissed, &take.mode.name, "No speech was heard.");
@@ -901,6 +946,10 @@ impl Machine {
             self.look_for_room();
         }
     }
+}
+
+fn loudest(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |most, sample| most.max(sample.abs()))
 }
 
 fn read_context(desktop: Arc<dyn Desktop>, source: ContextSource) -> Receiver<Option<String>> {

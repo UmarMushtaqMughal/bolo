@@ -229,7 +229,7 @@ pub fn page(state: &AppState) -> Option<String> {
     let release = lock(&state.updates.found).release.clone()?;
     release
         .page
-        .starts_with("https://github.com/therajpoots/bolo/")
+        .starts_with("https://github.com/UmarMushtaqMughal/bolo/")
         .then_some(release.page)
 }
 
@@ -293,7 +293,7 @@ pub fn finish(state: &Arc<AppState>, is_new: bool) {
             update::tidy_up(folder, &state.paths);
         }
         if is_new {
-            // The orb's page has to be there first.
+            // The bar's page has to be there first.
             std::thread::sleep(Duration::from_secs(3));
             overlay::note(
                 &state,

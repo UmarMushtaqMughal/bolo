@@ -1,7 +1,7 @@
-import { debounce, fill, h, icon, iconButton, row, toggle } from "../dom.js";
+import { button, debounce, fill, h, icon, iconButton, row, toggle } from "../dom.js";
 import { saveConfig, state } from "../store.js";
 
-export function render(container) {
+export function render(container, { head }) {
   const terms = h("div", { class: "terms" });
   const rules = h("div", { class: "rules" });
   const entry = h("input", {
@@ -21,11 +21,11 @@ export function render(container) {
     },
   });
 
+  head({ title: "Vocabulary" });
   container.append(
-    h("div", { class: "page-head" }, h("h1", {}, "Words")),
     h(
       "section",
-      { class: "sheet" },
+      { class: "part" },
       h("h2", {}, "Names and terms"),
       h("p", { class: "quiet" }, "People, products and jargon. The language model spells them your way."),
       entry,
@@ -36,28 +36,22 @@ export function render(container) {
         toggle("Also hint the speech model", state.config.speech.hint_vocabulary, (value) =>
           saveConfig((config) => (config.speech.hint_vocabulary = value)).catch(() => {}),
         ),
-        "divided",
       ),
     ),
     h(
       "section",
-      { class: "sheet" },
+      { class: "part" },
       h("h2", {}, "Replacements"),
       h("p", { class: "quiet" }, "Always applied, in every mode, to whole words. Write \\n for a new line."),
       rules,
-      h(
-        "button",
-        {
-          type: "button",
-          class: "button",
-          onClick: () => {
-            const added = rule({ from: "", to: "", match_case: false });
-            rules.append(added);
-            added.querySelector("input").focus();
-          },
-        },
-        icon("plus", 16),
+      button(
         "Add a replacement",
+        () => {
+          const added = rule({ from: "", to: "", match_case: false });
+          rules.append(added);
+          added.querySelector("input").focus();
+        },
+        { symbol: "plus" },
       ),
     ),
   );
@@ -65,7 +59,7 @@ export function render(container) {
   function drawTerms() {
     fill(
       terms,
-      ...state.config.vocabulary.terms.map((term) =>
+      state.config.vocabulary.terms.map((term) =>
         h(
           "span",
           { class: "term", dir: "auto" },
@@ -80,7 +74,7 @@ export function render(container) {
                   config.vocabulary.terms = config.vocabulary.terms.filter((other) => other !== term);
                 }).then(drawTerms).catch(() => {}),
             },
-            icon("close", 13),
+            icon("close", 12),
           ),
         ),
       ),
@@ -115,5 +109,5 @@ export function render(container) {
   }
 
   drawTerms();
-  fill(rules, ...state.config.vocabulary.replacements.map(rule));
+  fill(rules, state.config.vocabulary.replacements.map(rule));
 }

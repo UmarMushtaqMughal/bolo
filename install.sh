@@ -2,7 +2,7 @@
 # Builds and installs Bolo for the current user on macOS (Apple Silicon) or
 # Linux (x86-64 with X11), then downloads the models that suit this computer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/therajpoots/bolo/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/UmarMushtaqMughal/bolo/redesign/install.sh | sh
 #
 # Options: --commercial    only models whose licence allows commercial work
 #          --no-rewriting  leave out the language model
@@ -12,7 +12,7 @@
 # but nobody has used it for daily work yet. Please report what you find.
 set -eu
 
-repository=https://github.com/therajpoots/bolo
+repository=https://github.com/UmarMushtaqMughal/bolo
 setup_options=""
 models=yes
 for option in "$@"; do
@@ -52,12 +52,12 @@ fi
 # Use the copy this script is in, or fetch one.
 source="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
 if [ ! -f "$source/crates/bolo-app/Cargo.toml" ]; then
-    source="${XDG_CACHE_HOME:-$HOME/.cache}/bolo-source"
+    source="${XDG_CACHE_HOME:-$HOME/.cache}/bolo-redesign-source"
     say "Fetching the source into $source"
     if [ -d "$source/.git" ]; then
         git -C "$source" pull --ff-only
     else
-        git clone --depth 1 "$repository" "$source"
+        git clone --depth 1 --branch redesign "$repository" "$source"
     fi
 fi
 

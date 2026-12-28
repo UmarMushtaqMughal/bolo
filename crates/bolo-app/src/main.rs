@@ -2,10 +2,10 @@
 
 mod commands;
 mod downloads;
-mod glass;
 mod meetings;
 mod mini;
 mod overlay;
+mod recordings;
 mod state;
 mod tray;
 mod updates;
@@ -46,6 +46,7 @@ fn main() {
             windows::show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(recordings::SCHEME, recordings::serve)
         .invoke_handler(commands::handler())
         .setup(move |app| {
             let state = AppState::start(app.handle())?;
@@ -107,7 +108,7 @@ fn start_hotkeys(state: &Arc<AppState>) {
     }
 }
 
-/// The key that cancels a dictation and sends the orb away, bound only while it
+/// The key that cancels a dictation and sends the overlay away, bound only while it
 /// is on the screen.
 fn escape() -> Shortcut {
     Shortcut::Combination {

@@ -1,6 +1,6 @@
-//! What the mini looks like: an oval of dark glass with a bright edge, a few
-//! bars in it, and sometimes words beside them. The settings show the same with
-//! `.mini` in ui/styles/designs.css.
+//! What the mini looks like: a dark oval with a thin edge, a few bars in it, and
+//! sometimes words beside them. The settings show the same with `.mini` in
+//! ui/styles/designs.css.
 //!
 //! Everything follows from the distance to the edge, so it is sharp at any
 //! scale. Lengths are in units of the design, which are pixels at 100 %.
@@ -11,6 +11,10 @@ pub type Colour = [f32; 3];
 
 const WHITE: Colour = [1.0; 3];
 const BLACK: Colour = [0.0; 3];
+/// Of the oval. A little of what is behind it comes through, and in front of
+/// nothing it looks like the bar in ui/styles/designs.css.
+const GROUND: Colour = [0.096, 0.110, 0.105];
+const DENSITY: f32 = 0.82;
 
 /// Of the oval without words.
 const WIDTH: f32 = 96.0;
@@ -227,9 +231,8 @@ impl Oval {
 
     /// The picture with bars of these heights, pixel by pixel as `Pane` takes it.
     pub fn draw(&mut self, heights: &[f32], tone: Colour) -> &[u32] {
-        /// The light of a bar reaches so far.
-        const REACH: f32 = 6.0;
-        const BLUR: f32 = 2.5;
+        /// Around a bar, for its soft edge.
+        const REACH: f32 = 1.0;
         let count = self.bars.min(heights.len());
         let room = (2 * count - 1) as f32 * BAR;
         let start = if self.bars == BARS {
@@ -239,11 +242,9 @@ impl Oval {
         };
         let middle = self.shape.height / 2.0;
         let columns = self.span(self.left, start - REACH, start + room + REACH);
-        // Inside the edge, which shines by itself.
         let rows = self.span(self.top, 3.0, self.shape.height - 3.0);
-        // For each of these pixels: what the light of the bars leaves of the
-        // glass, and how much of it is a bar.
-        let mut lit = vec![(1.0f32, 0.0f32); columns.len() * rows.len()];
+        // How much of each of these pixels is a bar.
+        let mut lit = vec![0.0f32; columns.len() * rows.len()];
         for (index, height) in heights[..count].iter().enumerate() {
             let left = start + (2 * index) as f32 * BAR;
             let top = middle - height / 2.0;
@@ -253,26 +254,20 @@ impl Oval {
                 round: BAR / 2.0,
             };
             let near = self.span(self.left, left - REACH, left + BAR + REACH);
-            let across: Vec<f32> = near
-                .clone()
-                .map(|column| between(self.unit(column, 0).0, left, left + BAR, BLUR))
-                .collect();
             for (row, line) in rows.clone().zip(lit.chunks_exact_mut(columns.len())) {
                 let y = self.unit(0, row).1;
-                let down = 0.65 * between(y, top, top + height, BLUR);
                 let line = &mut line[near.start - columns.start..];
-                for ((column, across), (rest, solid)) in near.clone().zip(&across).zip(line) {
+                for (column, solid) in near.clone().zip(line) {
                     let distance = bar.distance(self.unit(column, 0).0 - left, y - top);
-                    *rest *= 1.0 - across * down;
                     *solid = solid.max(self.cover(distance));
                 }
             }
         }
         for (row, line) in rows.zip(lit.chunks_exact(columns.len())) {
             let begin = row * self.width + columns.start;
-            for (index, (rest, solid)) in (begin..).zip(line) {
+            for (index, solid) in (begin..).zip(line) {
                 let (still, cover) = self.still[index];
-                self.pixels[index] = packed(mixed(mixed(still, tone, 1.0 - rest), tone, *solid), cover);
+                self.pixels[index] = packed(mixed(still, tone, *solid), cover);
             }
         }
         &self.pixels
@@ -287,60 +282,25 @@ impl Oval {
 }
 
 impl Shape {
-    /// The glass at a place inside.
+    /// The oval at a place inside.
     fn glass(&self, x: f32, y: f32) -> Layer {
-        let edge = self.distance(x, y);
-        let down = (y / self.height).clamp(0.0, 1.0);
         let mut layer = Layer::GLASS;
-        // Black glass, a little clearer at the top.
-        layer.paint(mixed([0.043, 0.047, 0.059], BLACK, down), 0.77 + 0.11 * down);
-
-        // The edge shines into it, most of all from above.
-        for (dx, dy, light) in [
-            (0.0, 4.0, 0.36),
-            (0.0, -3.0, 0.20),
-            (4.0, 0.0, 0.24),
-            (-4.0, 0.0, 0.24),
-        ] {
-            let away = self.distance(x - dx, y - dy) - 3.0;
-            layer.paint(WHITE, light * (1.0 - soft(away, 3.0)));
-        }
-
-        // A glint where each curve begins.
-        let begin = self.round.min(13.5) * 0.58;
-        let near = |radius: f32, from_edge: f32| {
-            let across = (x - begin).abs().min((x - self.width + begin).abs());
-            let above = across.hypot(y - from_edge) / radius;
-            let below = across.hypot(y - self.height + from_edge) / (radius * 0.85);
-            (1.0 - above, 1.0 - below)
-        };
-        let (above, below) = near(6.5, 3.0);
-        layer.paint(WHITE, 0.32 * above.max(0.0));
-        layer.paint(WHITE, 0.20 * below.max(0.0));
-
-        // The bright edge, …
-        let (above, below) = near(6.0, 2.0);
-        let glint = (above.max(below) / 0.75).clamp(0.0, 1.0);
-        let shine = curve(down, 0.64, 0.34, 0.54);
-        layer.paint(WHITE, line(edge, 0.0, 1.0) * (shine + (1.0 - shine) * glint));
-        // … and its reflection on the inner side of the glass.
-        layer.paint(WHITE, line(edge, 2.0, 3.0) * curve(down, 0.34, 0.09, 0.20));
+        layer.paint(GROUND, DENSITY);
+        // A thin line along the edge, one unit wide.
+        let depth = -self.distance(x, y);
+        layer.paint(WHITE, 0.17 * (1.5 - depth).clamp(0.0, 1.0));
         layer
     }
 
-    /// The screen around it: a shadow, a faint shine, and a dark line, so that
-    /// the bright edge is seen on white as well.
+    /// The screen around it: only a shadow.
     fn surroundings(&self, x: f32, y: f32) -> Layer {
-        const LOWER: f32 = 8.0;
-        const SMALLER: f32 = 7.0;
-        const BLUR: f32 = 10.0;
-        let edge = self.distance(x, y);
+        const LOWER: f32 = 6.0;
+        const SMALLER: f32 = 6.0;
+        const BLUR: f32 = 9.0;
         let shadow = between(x, SMALLER, self.width - SMALLER, BLUR)
             * between(y - LOWER, SMALLER, self.height - SMALLER, BLUR);
         let mut layer = Layer::AIR;
-        layer.paint(BLACK, 0.62 * shadow);
-        layer.paint(WHITE, 0.09 * soft(edge, 4.5));
-        layer.paint(BLACK, 0.42 * (1.5 - edge).clamp(0.0, 1.0));
+        layer.paint(BLACK, 0.6 * shadow);
         layer
     }
 }
@@ -357,21 +317,6 @@ fn soft(distance: f32, blur: f32) -> f32 {
 /// The same for a stripe between two edges.
 fn between(place: f32, from: f32, to: f32, blur: f32) -> f32 {
     soft(from - place, blur) - soft(to - place, blur)
-}
-
-/// A line along the edge, from one depth inside it to another.
-fn line(edge: f32, from: f32, to: f32) -> f32 {
-    let depth = -edge;
-    (depth - from + 0.5).clamp(0.0, 1.0) * (to - depth + 0.5).clamp(0.0, 1.0)
-}
-
-/// Three values from top to bottom.
-fn curve(down: f32, top: f32, middle: f32, bottom: f32) -> f32 {
-    if down < 0.5 {
-        top + (middle - top) * down * 2.0
-    } else {
-        middle + (bottom - middle) * (down * 2.0 - 1.0)
-    }
 }
 
 fn packed(colour: Colour, cover: f32) -> u32 {

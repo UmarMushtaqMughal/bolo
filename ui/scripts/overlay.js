@@ -1,10 +1,9 @@
 import { call, on } from "./bridge.js";
+import { createBar } from "./bar.js";
 import { createMini } from "./mini.js";
-import { createOrb } from "./orb.js";
 import { loudness } from "./voice.js";
 
 const island = document.getElementById("island");
-const caption = document.getElementById("caption");
 
 const LOOKS = {
   starting: "listening",
@@ -15,24 +14,25 @@ const LOOKS = {
   failed: "problem",
 };
 
-/** The two designs. One that is not chosen is never made. */
+/** The two designs. One that is not chosen is never made. In the settings file the
+    bar goes by the name of the orb, which it replaced; see config.rs. */
 const make = {
-  orb: () => createOrb(document.getElementById("orb")),
+  orb: () => createBar(document.getElementById("bar")),
   mini: () => createMini(document.getElementById("mini")),
 };
 const made = {};
 
-let design = "orb";
 let look = null;
-let modes = [];
 let resting;
 let demonstration = [];
+let activeMode = "";
 
 function applySettings(config) {
-  modes = config.modes;
-  island.dataset.edge = config.interface.overlay;
-  design = config.interface.overlay_design;
+  const { overlay, overlay_design: design } = config.interface;
+  island.dataset.edge = overlay;
   island.dataset.design = design;
+  document.getElementById("bar").dataset.edge = overlay;
+  activeMode = config.modes.find((mode) => mode.id === config.active_mode)?.name ?? "";
   const next = (made[design] ??= make[design]());
   if (look !== next) {
     look?.stop();
@@ -49,76 +49,52 @@ function appear() {
 function leave() {
   endDemonstration();
   island.classList.remove("here");
-  caption.classList.remove("shown");
   // Keep drawing until it is out of sight.
   clearTimeout(resting);
   resting = setTimeout(() => {
     look.stop();
     look.setState("idle");
-    say("");
-    caption.replaceChildren();
+    look.say("");
+    look.hear?.("");
   }, 280);
-}
-
-/** A few words. The mini has room only for messages, not for the words so far.
-    `tail` keeps the newest words of a long sentence in view. */
-function say(text, { tail = false, message = false } = {}) {
-  if (design === "mini") {
-    look.say(message ? text : "");
-    return;
-  }
-  if (!text) {
-    caption.classList.remove("shown");
-    return;
-  }
-  const line = document.createElement("span");
-  line.textContent = text;
-  caption.classList.toggle("message", message);
-  caption.classList.remove("tail");
-  caption.replaceChildren(line);
-  caption.classList.toggle("tail", tail && line.offsetWidth > caption.clientWidth);
-  caption.classList.add("shown");
 }
 
 function onStage({ stage, mode, message }) {
   endDemonstration();
   const next = LOOKS[stage];
   if (next) {
-    appear();
     look.setState(next);
-  }
-  if (stage === "starting") {
-    // Say so when the result will differ from what is spoken.
-    const rewrites = modes.some((candidate) => candidate.name === mode && candidate.kind === "rewrite");
-    say(rewrites ? mode : "");
-  } else if (message) {
+    look.setMode?.(mode);
     appear();
-    if (design === "mini" && stage !== "failed") {
+  }
+  if (message) {
+    appear();
+    if (stage !== "failed") {
       look.setState("idle");
     }
-    say(message, { message: true });
-  } else if (design === "mini") {
-    say("");
+    look.say(message);
+  } else if (next) {
+    look.say("");
   }
-}
-
-function setLevel(level) {
-  look.setLevel(level);
-  island.style.setProperty("--level", level.toFixed(3));
 }
 
 /** The chosen design at work, for the settings. Nobody is listening. */
 function demonstrate() {
   endDemonstration();
   const begun = performance.now();
-  appear();
+  look.say("");
+  look.setState("idle");
   look.setState("listening");
-  say("");
+  look.setMode?.(activeMode);
+  appear();
   demonstration = [
-    setInterval(() => setLevel(loudness((performance.now() - begun) / 1000)), 33),
+    setInterval(() => {
+      const seconds = (performance.now() - begun) / 1000;
+      look.setLevel(loudness(seconds), { seconds });
+    }, 33),
     setTimeout(() => {
       clearInterval(demonstration[0]);
-      setLevel(0);
+      look.setLevel(0);
       look.setState("working");
     }, 2500),
   ];
@@ -137,18 +113,18 @@ on("dictation", (update) => {
       onStage(update);
       break;
     case "level":
-      setLevel(update.level);
+      look.setLevel(update.level, update);
       break;
     case "preview":
-      say(update.text, { tail: true });
+      look.hear?.(update.text);
       break;
   }
 });
 on("note", (text) => {
   endDemonstration();
-  appear();
   look.setState("idle");
-  say(text, { message: true });
+  look.say(text);
+  appear();
 });
 on("demonstrate", demonstrate);
 on("leave", leave);

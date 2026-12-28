@@ -28,13 +28,14 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install the files
         run: |
-          $newest = (Invoke-RestMethod https://api.github.com/repos/therajpoots/bolo/releases/latest).tag_name.TrimStart('v')
+          $newest = (Invoke-RestMethod https://api.github.com/repos/UmarMushtaqMughal/bolo/releases/latest).tag_name.TrimStart('v')
           "NEWEST=$newest" >> $env:GITHUB_ENV
           ./install.ps1 -NoStart
           $stated = & "$env:LOCALAPPDATA\Programs\Bolo\bolo-cli.exe" --version
           if ($stated -ne "bolo-cli $newest") { throw "Installed: $stated" }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Bolo.lnk")) { throw 'There is no shortcut.' }
       - name: Change to the package and take the data along
+        if: vars.BUILD_MSIX == 'true'
         run: |
           New-Item -ItemType Directory "$env:LOCALAPPDATA\Bolo\models" -Force | Out-Null
           Set-Content "$env:LOCALAPPDATA\Bolo\models\some.gguf" 'model'
@@ -48,6 +49,7 @@ jobs:
           if (-not (Select-String parakeet-v3 "$data\config.json")) { throw 'The settings were not taken over.' }
           if (Test-Path "$env:LOCALAPPDATA\Programs\Bolo\bolo.exe") { throw 'The files are still there.' }
       - name: The engines work inside the package
+        if: vars.BUILD_MSIX == 'true'
         run: |
           Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
           $family = (Get-AppxPackage therajpoots.Bolo).PackageFamilyName
@@ -62,6 +64,7 @@ jobs:
           "Written: $written"
           if ($written -cnotmatch '^Kal .*10 baje') { throw 'The language engine does not work.' }
       - name: Uninstall
+        if: vars.BUILD_MSIX == 'true'
         run: |
           ./install.ps1 -Uninstall
           Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
@@ -98,6 +101,7 @@ jobs:
           name: programs
           path: target/release
       - name: Pack it
+        if: vars.BUILD_MSIX == 'true'
         env:
           SIGNING_PFX: ${{ secrets.SIGNING_PFX }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -118,7 +122,7 @@ jobs:
       - name: Update the files
         run: python tests/desktop/test_update.py files target/release
       - name: Update the package
-        if: success() || failure()
+        if: (success() || failure()) && vars.BUILD_MSIX == 'true'
         run: python tests/desktop/test_update.py msix old.msix packaging/Bolo.cer
       - uses: actions/upload-artifact@v4
         if: always()

@@ -11,10 +11,10 @@
     administrator once whether to trust the certificate of its publisher.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/UmarMushtaqMughal/bolo/redesign/install.ps1 | iex
 
 .EXAMPLE
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1))) -Msix
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/UmarMushtaqMughal/bolo/redesign/install.ps1))) -Msix
 
 .EXAMPLE
     .\install.ps1 -Commercial
@@ -46,7 +46,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # The progress bar makes downloads in Windows PowerShell many times slower.
 $ProgressPreference = 'SilentlyContinue'
-$release = 'https://github.com/therajpoots/bolo/releases/latest/download'
+$release = 'https://github.com/UmarMushtaqMughal/bolo/releases/latest/download'
 $programFiles = 'bolo.exe', 'bolo-cli.exe', 'WebView2Loader.dll', 'LICENSE', 'LICENCES.md'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Bolo.lnk'
 $packageName = 'therajpoots.Bolo'
