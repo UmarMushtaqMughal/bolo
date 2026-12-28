@@ -1,4 +1,5 @@
 import { call, on } from "./bridge.js";
+import { createOrb } from "./orb.js";
 import { createBar } from "./bar.js";
 import { createMini } from "./mini.js";
 import { loudness } from "./voice.js";
@@ -14,10 +15,36 @@ const LOOKS = {
   failed: "problem",
 };
 
-/** The two designs. One that is not chosen is never made. In the settings file the
-    bar goes by the name of the orb, which it replaced; see config.rs. */
+/** Only the selected design is initialized. Bar and Orb reuse this window. */
 const make = {
-  orb: () => createBar(document.getElementById("bar")),
+  bar: () => createBar(document.getElementById("bar")),
+  orb: () => {
+    const orb = createOrb(document.getElementById("orb"));
+    const caption = document.getElementById("caption");
+    /** `message` wraps and stays centred; the words so far keep their newest end in view. */
+    function say(text, message) {
+      const line = document.createElement("span");
+      line.textContent = text;
+      caption.replaceChildren(...(text ? [line] : []));
+      caption.classList.toggle("message", message);
+      caption.classList.remove("tail");
+      caption.classList.toggle("tail", Boolean(text) && !message && line.offsetWidth > caption.clientWidth);
+      caption.classList.toggle("shown", Boolean(text));
+    }
+    return {
+      ...orb,
+      say: (text) => say(text, true),
+      hear: (text) => say(text, false),
+      setLevel(level) {
+        orb.setLevel(level);
+        island.style.setProperty("--level", level.toFixed(3));
+      },
+      stop() {
+        orb.stop();
+        say("", false);
+      },
+    };
+  },
   mini: () => createMini(document.getElementById("mini")),
 };
 const made = {};
@@ -26,13 +53,15 @@ let look = null;
 let resting;
 let demonstration = [];
 let activeMode = "";
+let modes = [];
 
 function applySettings(config) {
   const { overlay, overlay_design: design } = config.interface;
   island.dataset.edge = overlay;
   island.dataset.design = design;
   document.getElementById("bar").dataset.edge = overlay;
-  activeMode = config.modes.find((mode) => mode.id === config.active_mode)?.name ?? "";
+  modes = config.modes;
+  activeMode = modes.find((mode) => mode.id === config.active_mode)?.name ?? "";
   const next = (made[design] ??= make[design]());
   if (look !== next) {
     look?.stop();
@@ -74,7 +103,9 @@ function onStage({ stage, mode, message }) {
     }
     look.say(message);
   } else if (next) {
-    look.say("");
+    const showMode = stage === "starting" && island.dataset.design === "orb" &&
+      modes.some((item) => item.name === mode && item.kind === "rewrite");
+    look.say(showMode ? mode : "");
   }
 }
 
@@ -108,6 +139,9 @@ function endDemonstration() {
 }
 
 on("dictation", (update) => {
+  if (!look) {
+    return;
+  }
   switch (update.type) {
     case "stage":
       onStage(update);

@@ -67,7 +67,7 @@ does not put it in the clipboard history or sync it to other devices.
 
 To notice one held key such as Right Ctrl, Bolo has to use a Windows keyboard hook. It compares key
 codes with that one key and keeps nothing. With a combination or a function key there is no hook, and
-Windows itself reports only that shortcut, except while the bar or the mini is on the screen: then the
+Windows itself reports only that shortcut, except while the bar, the orb or the mini is on the screen: then the
 hook is there for *Esc*, which sends them away.
 
 ## The screen
@@ -75,7 +75,7 @@ hook is there for *Esc*, which sends them away.
 The optional clear glass of the *Mini* takes on the colours next to it. For that, Bolo looks at the strip of screen on
 both sides of the oval about three times a second while it is shown, and keeps eight average colours of
 each side, in memory only and only until the next look. Nothing can be read in them. *Settings →
-General → Clear glass* controls it; it is off by default on new installs.
+General → Clear glass* switches it off.
 
 The *Test* button in *Settings → Microphone* measures up to 15 seconds of audio in memory. It does
 not transcribe, save audio, or change system input volume.

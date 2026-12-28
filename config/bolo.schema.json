@@ -202,13 +202,13 @@
     "InterfaceConfig": {
       "properties": {
         "glass": {
-          "default": false,
+          "default": true,
           "description": "Let the colours of the screen shine through the mini.",
           "type": "boolean"
         },
         "live_preview": {
           "default": true,
-          "description": "Show the words so far while recording. Only the bar does.",
+          "description": "Show the words so far while recording. Available with Bar and Orb.",
           "type": "boolean"
         },
         "overlay": {
@@ -217,7 +217,7 @@
         },
         "overlay_design": {
           "$ref": "#/$defs/OverlayDesign",
-          "default": "orb"
+          "default": "bar"
         },
         "start_hidden": {
           "default": false,
@@ -461,13 +461,18 @@
       "description": "What shows that Bolo listens and works.",
       "oneOf": [
         {
+          "const": "bar",
+          "description": "A bar at the edge of the screen with the voice, the mode, the time and the\nwords so far.",
+          "type": "string"
+        },
+        {
           "const": "orb",
-          "description": "A bar at the edge of the screen with the voice, the mode, the time and the\nwords so far. It took the place of a glowing ball and keeps its name in the\nsettings, so that Bolo 0.3 can still read them.",
+          "description": "The original glowing ball with a caption below it.",
           "type": "string"
         },
         {
           "const": "mini",
-          "description": "A small oval with a few bars: marigold while you speak, white while it\nworks, red when something went wrong.",
+          "description": "A small oval of dark glass with a few bars: green while you speak, blue\nwhile it works, red when something went wrong.",
           "type": "string"
         }
       ]
@@ -665,10 +670,10 @@
     "interface": {
       "$ref": "#/$defs/InterfaceConfig",
       "default": {
-        "glass": false,
+        "glass": true,
         "live_preview": true,
         "overlay": "top",
-        "overlay_design": "orb",
+        "overlay_design": "bar",
         "start_hidden": false,
         "start_with_system": false,
         "theme": "system"

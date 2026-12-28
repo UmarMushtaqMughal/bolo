@@ -10,10 +10,13 @@ Upgrading from 0.3 reuses your existing models, settings and history. No new mod
 ![Dictation workspace with audio controls and recent dictations](docs/images/dictate.jpg)
 
 While you hold the key, a narrow bar shows the audio level, gain, active mode and words so far.
-Choose the *Mini* in *Settings → General* for just a few bars. The mini needs no browser on Windows.
+*Settings → General → Design* offers two more: the *Mini*, a small oval of dark glass whose bars are
+green while you speak, blue while Bolo writes and red when something went wrong, and the original
+glowing *Orb*. The mini needs no browser on Windows. Whoever used the orb or the mini keeps it after an
+update.
 
 ![Recording a quiet dictation with the bar](docs/images/bar.jpg)
-![The compact Mini overlay](docs/images/mini.jpg)
+![The Mini while you speak, while it writes and when something is wrong](docs/images/mini.jpg)
 
 ## Install on Windows 10 or 11
 

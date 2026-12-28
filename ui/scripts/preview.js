@@ -70,10 +70,10 @@ const config = {
   meetings: { capture_system_audio: true, detect_speakers: true, summarize: true, my_name: "", notes_prompt: "", keep_audio: true },
   interface: {
     theme: options.get("theme") ?? "system",
-    overlay_design: options.get("design") ?? "orb",
+    overlay_design: options.get("design") ?? "bar",
     overlay: options.get("edge") ?? "top",
     live_preview: true,
-    glass: false,
+    glass: true,
     start_hidden: false,
     start_with_system: false,
   },
@@ -169,7 +169,7 @@ const models = [
 const RELEASE = {
   version: "0.4.0",
   notes:
-    "**A quieter workspace for dictation and meetings.**\n\n- Quiet microphone? Bolo can boost your voice without changing your Windows input volume. Compare the levels under *Settings → Microphone*.\n- See both sides of a meeting as it happens. Mark a moment, find it in the transcript, and play it back. Follow up from the *Action items* tab.\n- Choose *Agent prompt* to turn a spoken request into instructions for a coding agent. It uses the language model you already have.\n- A slim bar replaces the orb. The mini is still available under *Settings → General*.",
+    "**A quieter workspace for dictation and meetings.**\n\n- Quiet microphone? Bolo can boost your voice without changing your Windows input volume. Compare the levels under *Settings → Microphone*.\n- See both sides of a meeting as it happens. Mark a moment, find it in the transcript, and play it back. Follow up from the *Action items* tab.\n- Choose *Agent prompt* to turn a spoken request into instructions for a coding agent. It uses the language model you already have.\n- A slim *Bar* shows your voice, the mode, the time and your words. New installations start with it; if you used the orb or the mini, you keep it. Choose under *Settings → General → Design*.",
   published: "2026-12-28T09:12:00Z",
   page: "https://github.com/therajpoots/bolo/releases/tag/v0.4.0",
   bytes: 11_600_000,

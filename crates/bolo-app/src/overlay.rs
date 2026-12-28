@@ -1,7 +1,6 @@
 //! What shows above the other windows that Bolo listens and works. The user
-//! chooses one of two designs, and only that one is ever seen: the bar, which is
-//! a page like Bolo's own window, or the mini, which Bolo draws itself. Where it
-//! cannot do that yet, the page shows the mini as well.
+//! chooses Bar, Orb or Mini. Bar and Orb share one page. On Windows Bolo draws
+//! Mini itself, without a webview. Other platforms reuse the same page for Mini.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,9 +17,8 @@ use crate::state::{lock, AppState};
 use crate::windows;
 
 const PAGE: &str = "overlay";
-/// Room for the bar, a message of a few lines and the shadow. Empty parts are
-/// invisible and let clicks through.
-const SIZE: (f64, f64) = (460.0, 140.0);
+/// Room for the orb and its caption or the bar. Empty parts pass clicks through.
+const SIZE: (f64, f64) = (460.0, 184.0);
 /// The bar needs this long to leave; see overlay.css.
 const LEAVE: Duration = Duration::from_millis(260);
 /// The text is in place already, so it gets out of the way.

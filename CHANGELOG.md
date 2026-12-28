@@ -9,7 +9,7 @@ The part about a version is also shown by Bolo before it installs that version, 
 - Quiet microphone? Bolo can boost your voice without changing your Windows input volume. Compare the levels under *Settings → Microphone*.
 - See both sides of a meeting as it happens. Mark a moment, find it in the transcript, and play it back. Follow up from the *Action items* tab.
 - Choose *Agent prompt* to turn a spoken request into instructions for a coding agent. It uses the language model you already have.
-- A slim bar replaces the orb. The mini is still available under *Settings → General*.
+- A slim *Bar* shows your voice, the mode, the time and your words. New installations start with it; if you used the orb or the mini, you keep it. Choose under *Settings → General → Design*.
 - Deleting a completed meeting also deletes its kept recording. Older settings and installed models are reused.
 
 ## 0.3.0

@@ -1,6 +1,6 @@
-// The mini: a small dark oval with a few bars that go up and down with the voice.
-// Their colour says the rest: marigold while you speak, white while the words are
-// being written, red when something went wrong.
+// The mini: a small oval of dark glass with a few bars that go up and down with
+// the voice. Their colour says the rest: dark green while you speak, dark blue
+// while the words are being written, red when something went wrong.
 //
 // This is the picture in the settings, and the mini itself on macOS and Linux. On
 // Windows Bolo draws it without a page: mini/ in crates/bolo-app is the same.

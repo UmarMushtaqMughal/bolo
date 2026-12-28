@@ -378,17 +378,17 @@ def test_designs(bolo):
         " return window.__TAURI__.core.invoke('save_config', { config }).then(() => true); })"
     )
     demonstrate = "window.__TAURI__.core.invoke('demonstrate_overlay').then(() => true)"
-    for design in ("bar", "mini", "bar", "mini"):
-        # The bar keeps the old setting on disk for compatibility.
-        main.run(choose % ("orb" if design == "bar" else design))
+    for design in ("bar", "orb", "mini", "bar", "mini"):
+        main.run(choose % design)
         main.run(demonstrate)
         wait_for(f"the {design} shows itself", overlays, 15)
         time.sleep(1.2)
         [(_, _, width, _)] = overlays()
-        check(f"and it is the {design}", (width > 400) == (design == "bar"), str(width))
+        # The bar and the orb share a wide page; Bolo draws the mini itself.
+        check(f"and it is the {design}", (width > 400) == (design != "mini"), str(width))
         photograph(f"settings-{design}")
         goes_away("in the settings too")
-    check("the page of the bar is gone", not windows_called("Bolo status"))
+    check("the page of the bar and the orb is gone", not windows_called("Bolo status"))
 
     main.run("window.__TAURI__.core.invoke('window_action', { action: 'hide' }).then(() => true)")
     check("a closed window is kept for a moment", bolo.has_browser())

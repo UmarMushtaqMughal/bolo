@@ -6,11 +6,11 @@ same features without a window, plus diagnostics).
 ## Processes
 
 ```
-bolo                     window, tray, shortcut, bar, dictation, history
+bolo                     window, tray, shortcut, overlay, dictation, history
 ├── bolo --speech-worker     live dictation          (transcribe.cpp, GPU or CPU)
 ├── bolo --speech-worker     files and meetings      (low priority, only while needed)
 ├── llama-server             rewriting and notes     (llama.cpp, own port and key, 127.0.0.1)
-└── WebView2 / WKWebView     draws the window and the bar   (only while there is one)
+└── WebView2 / WKWebView     draws the window, the bar or the orb   (only while there is one)
 ```
 
 Speech recognition and the language model never run inside the app itself. If a model crashes or
@@ -25,7 +25,7 @@ recording never delays a sentence.
 1. The key goes down. After 160 ms it counts as *held*; a tap or a key combination never opens the
    microphone. If the microphone is still open from the last dictation, sound is kept from the very
    first moment.
-2. The bar or the mini appears at the top of the screen. Audio goes to the speech worker every
+2. The bar, the orb or the mini appears at the top of the screen. Audio goes to the speech worker every
    100 ms, where a small voice detector marks speech.
 3. In every pause the worker transcribes ahead ("draft"). If nothing more is said, the draft is
    already the answer when the key is released. Long speech is finalised at pauses on the way.
@@ -136,4 +136,5 @@ any static web server to work on it with sample data; see the first lines of
   itself (`crates/bolo-app/src/mini`), which takes 2 % of a core, in a window that exists only while
   there is something to see. Optional clear glass samples colours beside the mini. The main window and bar do not sample the screen.
 - **A closed window is let go.** After a minute Bolo gives up its page and with it the browser engine.
-  Opening it again takes about a second. The bar is a page too: whoever chooses it keeps the engine.
+  Opening it again takes about a second. The bar and the orb are pages too: whoever chooses one of
+  them keeps the engine.

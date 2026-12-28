@@ -88,10 +88,10 @@ const PAGES = {
     const look = config.interface;
     const words = row(
       "Show words while speaking",
-      "In the bar, as soon as they are understood.",
+      "In the bar or below the orb, as soon as they are understood.",
       toggle("Show words while speaking", look.live_preview, quietly("interface.live_preview")),
     );
-    words.hidden = look.overlay_design !== "orb";
+    words.hidden = look.overlay_design === "mini";
     const glass = row(
       "Clear glass",
       "Lets the colours of the screen shine through the mini.",
@@ -99,7 +99,7 @@ const PAGES = {
     );
     glass.hidden = look.overlay_design !== "mini";
     const choose = async (design) => {
-      words.hidden = design !== "orb";
+      words.hidden = design === "mini";
       glass.hidden = design !== "mini";
       try {
         await set("interface.overlay_design")(design);
@@ -111,7 +111,7 @@ const PAGES = {
     };
     return [
       part(
-        "While you speak",
+        "Design",
         h(
           "div",
           { class: "row designs-row" },

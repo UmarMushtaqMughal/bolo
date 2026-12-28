@@ -1,6 +1,7 @@
-// The choice between the two designs of what shows that Bolo listens, each with
+// The choice of designs of what shows that Bolo listens, each with
 // a picture of itself. The pictures move only while the pointer is on them.
 
+import { createOrb } from "./orb.js";
 import { createBar } from "./bar.js";
 import { h } from "./dom.js";
 import { createMini } from "./mini.js";
@@ -8,12 +9,17 @@ import { loudness } from "./voice.js";
 
 /** The first name is the one in the settings file; see config.rs. */
 const DESIGNS = [
-  ["orb", "Bar", "Your voice, the mode, the time, and your words while you say them."],
-  ["mini", "Mini", "Only your voice. The smallest and lightest choice."],
+  ["bar", "Bar", "Your voice, the mode, the time, and your words while you say them."],
+  ["orb", "Orb", "The original glowing ball, with your words underneath."],
+  ["mini", "Mini", "A small oval of dark glass, and the lightest choice. Green while you speak, blue while Bolo writes, red when something went wrong."],
 ];
 
 function picture(design) {
   if (design === "orb") {
+    const canvas = h("canvas", { class: "orb" });
+    return { element: canvas, make: () => createOrb(canvas) };
+  }
+  if (design === "bar") {
     const bar = h("span", { class: "bar" });
     return { element: bar, make: () => createBar(bar) };
   }
@@ -25,8 +31,10 @@ function card([design, name, text], chosen, onChoose) {
   const { element, make } = picture(design);
   let look = null;
   let voice;
+  let settle;
 
   const move = () => {
+    clearTimeout(settle);
     clearInterval(voice);
     look ??= make();
     look.setState("listening");
@@ -61,10 +69,10 @@ function card([design, name, text], chosen, onChoose) {
   const seen = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) {
       seen.disconnect();
-      look ??= make();
+      // Draw one short sample. Otherwise a stopped WebGL canvas is blank.
+      move();
       look.setMode?.("Clean");
-      look.setLevel(0, { seconds: 4 });
-      look.stop();
+      settle = setTimeout(rest, 420);
     }
   });
   seen.observe(label);
