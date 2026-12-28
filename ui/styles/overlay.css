@@ -1,6 +1,7 @@
 /* The orb drops out of the screen's top edge, right below the camera, and goes
-   back up when the text is in place. The rest of the window is invisible.
-   It floats over anything, so it does not follow the light or dark theme. */
+   back up when the text is in place. The mini, see designs.css, only fades in.
+   The rest of the window is invisible. Both float over anything, so they do not
+   follow the light or dark theme. */
 
 :root {
   /* A drop that swings past its place once. */
@@ -107,16 +108,23 @@
   white-space: normal;
 }
 
-/* Stands in where WebGL is not available. */
-.orb.plain {
-  width: 72px;
-  height: 72px;
-  margin-block: 14px;
-  border-radius: 50%;
-  background:
-    radial-gradient(60% 34% at 50% 16%, rgb(255 255 255 / 45%), transparent),
-    radial-gradient(48% 48% at 32% 58%, #14c8a8, transparent),
-    radial-gradient(46% 46% at 70% 56%, #ff9f1a, transparent),
-    #0a1c1e;
-  box-shadow: 0 0 calc(10px + var(--level) * 26px) rgb(99 210 188 / 60%);
+/* ---- The mini instead of the orb -------------------------------------- */
+
+.island[data-design="orb"] .mini,
+.island[data-design="mini"] :is(.orb, .beam, .caption) {
+  display: none;
+}
+
+.island .mini {
+  /* Nothing blurs the windows behind this page, so less may shine through. */
+  --glass: linear-gradient(rgb(15 16 19 / 90%), rgb(2 2 3 / 94%));
+  flex: none;
+  margin-block: 7px;
+  opacity: 0;
+  transition: opacity 120ms ease-in;
+}
+
+.here .mini {
+  opacity: 1;
+  transition: opacity 120ms ease-out;
 }

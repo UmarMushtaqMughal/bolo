@@ -103,7 +103,6 @@ pub fn dictation(bench: &Bench) -> Result<Verdict> {
                 let _ = sender.send((Instant::now(), update));
             }
         },
-        |_| {},
     );
     dictation.settings_changed(bench.hardware.clone());
     // As in daily use, both models are warm before the first sentence.

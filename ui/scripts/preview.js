@@ -2,8 +2,12 @@
 // folder and open index.html. ?page=history opens a page, ?scene=setup shows the
 // first start, ?scene=recording a dictation, ?scene=trouble a program where the
 // key does nothing and a full graphics card, ?theme=light or dark the colours.
+// overlay.html is what drops from the top of the screen, with ?design=mini the
+// small one, and with ?scene=recording or failed something to show.
 // update.html asks about a new version, with ?scene=stuck that cannot be
 // installed. The program itself never loads this file.
+
+import { loudness } from "./voice.js";
 
 const options = new URLSearchParams(location.search);
 const scene = options.get("scene") ?? "";
@@ -56,6 +60,7 @@ const config = {
   meetings: { capture_system_audio: true, detect_speakers: false, summarize: true, my_name: "", notes_prompt: "", keep_audio: true },
   interface: {
     theme: options.get("theme") ?? "system",
+    overlay_design: options.get("design") ?? "orb",
     overlay: options.get("edge") ?? "top",
     live_preview: true,
     glass: true,
@@ -292,9 +297,6 @@ const stage = (name, message = "", mode = "Clean") =>
 
 let recording = null;
 
-/** Loudness that rises and falls like speech. */
-const loudness = (time) => Math.max(0.05, 0.55 + 0.35 * Math.sin(time * 5.1) + 0.25 * Math.sin(time * 13.7));
-
 function record() {
   const words = "yaar um deployment abhi fail ho gayi hai logs mein timeout aa raha hai main dekh raha hoon".split(" ");
   let time = 0;
@@ -302,7 +304,7 @@ function record() {
   stage("recording");
   recording = setInterval(() => {
     time += 0.05;
-    emit("dictation", { type: "level", level: Math.min(1, loudness(time)), seconds: time });
+    emit("dictation", { type: "level", level: loudness(time), seconds: time });
     const heard = words.slice(0, Math.floor(time * 2.4)).join(" ");
     if (heard) {
       emit("dictation", { type: "preview", text: heard });

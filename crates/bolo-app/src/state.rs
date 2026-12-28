@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
 
 use bolo_core::catalog::{self, Component};
+use bolo_core::config::InterfaceConfig;
 use bolo_core::hardware::{self, Hardware};
 use bolo_core::history::History;
 use bolo_core::memory::Memory;
@@ -20,6 +21,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::meetings::Meetings;
+use crate::overlay::{self, Overlay};
 use crate::updates::Updates;
 use crate::{tray, windows};
 
@@ -35,6 +37,7 @@ pub struct AppState {
     pub files: FileQueue,
     pub meetings: Meetings,
     pub updates: Updates,
+    pub overlay: Overlay,
     config: Arc<RwLock<Config>>,
     memory: Mutex<Memory>,
     hardware: Mutex<Hardware>,
@@ -47,6 +50,7 @@ pub struct AppState {
     out_of_reach: Mutex<Option<String>>,
     /// From the key until the text is in place.
     pub dictating: AtomicBool,
+    escape_watched: AtomicBool,
     /// Set to stop the download that is running.
     pub cancel_install: AtomicBool,
     pub installing: AtomicBool,
@@ -144,6 +148,7 @@ impl AppState {
             files,
             meetings: Meetings::default(),
             updates: Updates::default(),
+            overlay: Overlay::new(app),
             config,
             hardware: Mutex::new(hardware),
             dictation: OnceLock::new(),
@@ -152,6 +157,7 @@ impl AppState {
             shortcut_problem: Mutex::new(None),
             out_of_reach: Mutex::new(None),
             dictating: AtomicBool::new(false),
+            escape_watched: AtomicBool::new(false),
             cancel_install: AtomicBool::new(false),
             installing: AtomicBool::new(false),
             errands: Mutex::default(),
@@ -161,7 +167,6 @@ impl AppState {
         state.guard_network();
 
         let observer = Arc::downgrade(&state);
-        let canceller = Arc::downgrade(&state);
         let dictation = Dictation::start(
             Services {
                 config: Arc::clone(&state.config),
@@ -174,13 +179,6 @@ impl AppState {
             move |update| {
                 if let Some(state) = observer.upgrade() {
                     state.on_dictation(&update);
-                }
-            },
-            move |wanted| {
-                if let Some(state) = canceller.upgrade() {
-                    if let Some(hotkeys) = lock(&state.hotkeys).as_ref() {
-                        let _ = hotkeys.bind(Action::Cancel, wanted.then(crate::escape));
-                    }
                 }
             },
         );
@@ -196,6 +194,15 @@ impl AppState {
         self.config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Only this part of the settings, for what has to be quick.
+    pub fn interface(&self) -> InterfaceConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .interface
             .clone()
     }
 
@@ -239,18 +246,16 @@ impl AppState {
     /// Runs on the dictation thread, so nothing here may wait for a window.
     fn on_dictation(self: &Arc<Self>, update: &Update) {
         let _ = self.app.emit("dictation", update);
-        if let Update::Stage { stage, message, .. } = update {
+        overlay::follow(self, update);
+        if let Update::Stage { stage, .. } = update {
             // Files and meetings step aside while the user is waiting for text.
             let busy = matches!(stage, Stage::Starting | Stage::Recording | Stage::Transcribing);
             self.files.set_paused(busy);
             self.meetings.set_paused(busy);
             self.dictating
                 .store(busy || *stage == Stage::Rewriting, Ordering::SeqCst);
-            let (state, stage, has_message) = (Arc::clone(self), *stage, !message.is_empty());
-            let _ = self.app.run_on_main_thread(move || {
-                windows::update_overlay(&state, stage, has_message);
-                tray::show_stage(&state.app, stage);
-            });
+            let (app, stage) = (self.app.clone(), *stage);
+            let _ = self.app.run_on_main_thread(move || tray::show_stage(&app, stage));
         }
     }
 
@@ -316,7 +321,7 @@ impl AppState {
     }
 
     /// Check, store and apply new settings. Problems come back as a sentence.
-    pub fn save_config(&self, config: Config) -> Result<Config, String> {
+    pub fn save_config(self: &Arc<Self>, config: Config) -> Result<Config, String> {
         let config = config.normalized();
         let reach = if config.network.allow_lan {
             Reach::LocalNetwork
@@ -361,12 +366,15 @@ impl AppState {
         if before.interface != config.interface {
             windows::apply_appearance(&self.app, &config.interface);
         }
+        if before.interface.overlay_design != config.interface.overlay_design {
+            overlay::change_design(self);
+        }
         self.dictation().settings_changed(self.hardware());
         tray::refresh(self);
         Ok(config)
     }
 
-    pub fn set_mode(&self, id: &str) -> Result<(), String> {
+    pub fn set_mode(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let mut config = self.config();
         if config.mode(id).is_none() {
             return Err("That mode no longer exists.".into());
@@ -385,16 +393,8 @@ impl AppState {
         let next = &config.modes[(current + 1) % config.modes.len()];
         let name = next.name.clone();
         if self.set_mode(&next.id).is_ok() {
-            self.note(name, Duration::from_millis(1_200));
+            overlay::note(self, name, Duration::from_millis(1_200));
         }
-    }
-
-    /// Show a few words below the orb.
-    pub fn note(self: &Arc<Self>, text: String, duration: Duration) {
-        let state = Arc::clone(self);
-        let _ = self
-            .app
-            .run_on_main_thread(move || windows::show_note(&state, &text, duration));
     }
 
     /// While a program that runs as administrator is in front, Windows hides
@@ -427,7 +427,8 @@ impl AppState {
     }
 
     fn explain_silence(self: &Arc<Self>, program: String) {
-        self.note(
+        overlay::note(
+            self,
             format!("The key does nothing in {program}, because it runs as administrator. Open Bolo to change that."),
             Duration::from_secs(7),
         );
@@ -441,6 +442,17 @@ impl AppState {
 
     pub fn set_hotkeys(&self, hotkeys: Hotkeys) {
         *lock(&self.hotkeys) = Some(hotkeys);
+    }
+
+    /// Escape sends away what Bolo shows above the other windows. As long as
+    /// there is nothing to send away, the key belongs to the app in front.
+    pub fn watch_escape(&self, wanted: bool) {
+        if self.escape_watched.swap(wanted, Ordering::SeqCst) == wanted {
+            return;
+        }
+        if let Some(hotkeys) = lock(&self.hotkeys).as_ref() {
+            let _ = hotkeys.bind(Action::Cancel, wanted.then(crate::escape));
+        }
     }
 
     pub fn release_shortcuts(&self) {

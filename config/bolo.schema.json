@@ -193,17 +193,21 @@
       "properties": {
         "glass": {
           "default": true,
-          "description": "Show the wallpaper softly through the window. Off uses a plain colour.",
+          "description": "Show the wallpaper softly through the window, and the colours of the\nscreen through the mini. Off uses plain colours.",
           "type": "boolean"
         },
         "live_preview": {
           "default": true,
-          "description": "Show the words so far while recording.",
+          "description": "Show the words so far while recording. Only the orb does.",
           "type": "boolean"
         },
         "overlay": {
           "$ref": "#/$defs/OverlayPosition",
           "default": "top"
+        },
+        "overlay_design": {
+          "$ref": "#/$defs/OverlayDesign",
+          "default": "orb"
         },
         "start_hidden": {
           "default": false,
@@ -443,6 +447,21 @@
       },
       "type": "object"
     },
+    "OverlayDesign": {
+      "description": "What shows that Bolo listens and works.",
+      "oneOf": [
+        {
+          "const": "orb",
+          "description": "A glowing ball, and below it the words so far.",
+          "type": "string"
+        },
+        {
+          "const": "mini",
+          "description": "A small oval with a few bars: green while you speak, blue while it works,\nred when something went wrong.",
+          "type": "string"
+        }
+      ]
+    },
     "OverlayPosition": {
       "oneOf": [
         {
@@ -637,6 +656,7 @@
         "glass": true,
         "live_preview": true,
         "overlay": "top",
+        "overlay_design": "orb",
         "start_hidden": false,
         "start_with_system": false,
         "theme": "system"

@@ -5,7 +5,7 @@
 //! process, rewriting and inserting on the finisher thread.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
@@ -122,13 +122,7 @@ pub struct Dictation {
 }
 
 impl Dictation {
-    /// `bind_cancel` turns the Escape shortcut on while there is something to
-    /// cancel and off again after.
-    pub fn start(
-        services: Services,
-        observer: impl Fn(Update) + Send + Sync + 'static,
-        bind_cancel: impl Fn(bool) + Send + 'static,
-    ) -> Self {
+    pub fn start(services: Services, observer: impl Fn(Update) + Send + Sync + 'static) -> Self {
         let (inputs, inbox) = mpsc::channel();
         let observer: Observer = Arc::new(observer);
         let events = Mutex::new(inputs.clone());
@@ -137,20 +131,22 @@ impl Dictation {
             let _ = events.send(Input::Speech(event));
         });
         let recording = Arc::new(AtomicBool::new(false));
+        let abandoned = Arc::new(AtomicU64::new(0));
         let finisher = start_finisher(
             &services,
             Arc::clone(&observer),
             Arc::clone(&recording),
+            Arc::clone(&abandoned),
             inputs.clone(),
         );
         let machine = Machine {
             services,
             observer,
-            bind_cancel: Box::new(bind_cancel),
             speech: speech.clone(),
             finisher,
             inputs: inputs.clone(),
             recording,
+            abandoned,
             keys: KeyLogic::default(),
             armed: None,
             early: Vec::new(),
@@ -160,7 +156,6 @@ impl Dictation {
             microphone_idle_since: Instant::now(),
             last_level: Instant::now(),
             last_text: String::new(),
-            cancel_bound: false,
             gpus: Vec::new(),
             checked_place: Instant::now(),
             looked_for_room: Instant::now(),
@@ -310,6 +305,7 @@ struct Take {
 }
 
 struct FinishJob {
+    id: u64,
     mode: Mode,
     app: Option<AppInfo>,
     heard: String,
@@ -322,12 +318,14 @@ struct FinishJob {
 struct Machine {
     services: Services,
     observer: Observer,
-    bind_cancel: Box<dyn Fn(bool) + Send>,
     speech: SpeechService,
     finisher: Sender<FinishJob>,
     inputs: Sender<Input>,
     /// Shared with the finisher, so it does not cover up a new recording.
     recording: Arc<AtomicBool>,
+    /// Shared with the finisher: what is older than this number is not wanted
+    /// any more.
+    abandoned: Arc<AtomicU64>,
     keys: KeyLogic,
     /// Since when the key is down without being held long enough yet.
     armed: Option<Instant>,
@@ -340,7 +338,6 @@ struct Machine {
     microphone_idle_since: Instant,
     last_level: Instant,
     last_text: String,
-    cancel_bound: bool,
     gpus: Vec<Device>,
     checked_place: Instant,
     looked_for_room: Instant,
@@ -415,10 +412,7 @@ impl Machine {
                 }
             }
             Input::Speech(event) => self.on_speech(event),
-            Input::Finished { text } => {
-                self.last_text = text;
-                self.update_cancel_key();
-            }
+            Input::Finished { text } => self.last_text = text,
             Input::Devices(devices) => self.move_to_gpu(&devices),
             Input::Quit => {}
         }
@@ -598,7 +592,6 @@ impl Machine {
             mode,
         });
         self.recording.store(true, Ordering::SeqCst);
-        self.update_cancel_key();
         let mode = self
             .takes
             .back()
@@ -639,7 +632,6 @@ impl Machine {
         self.keys.hands_free = false;
         self.stage(Stage::Failed, mode, message);
         self.report_speech();
-        self.update_cancel_key();
     }
 
     fn on_audio(&mut self, samples: &[f32]) {
@@ -739,19 +731,20 @@ impl Machine {
         self.microphone_idle_since = Instant::now();
         self.recording.store(false, Ordering::SeqCst);
         self.keys.hands_free = false;
-        // While recording, only that recording is dropped.
-        let dropped = if was_recording {
-            self.takes.pop_back()
+        // While recording, only that recording is dropped. Otherwise everything
+        // that is still on its way.
+        let dropped: Vec<Take> = if was_recording {
+            self.takes.pop_back().into_iter().collect()
         } else {
-            self.takes.pop_front()
+            self.abandoned.store(self.next_id, Ordering::SeqCst);
+            self.takes.drain(..).collect()
         };
-        if let Some(take) = dropped {
-            if take.begun {
-                self.speech.cancel(take.id);
-            }
+        for take in dropped.iter().filter(|take| take.begun) {
+            self.speech.cancel(take.id);
+        }
+        if let Some(take) = dropped.last() {
             self.stage(Stage::Dismissed, &take.mode.name, message);
         }
-        self.update_cancel_key();
         self.pump();
     }
 
@@ -848,11 +841,11 @@ impl Machine {
                 self.fail(&take.mode.name, problem.into());
             } else {
                 self.stage(Stage::Dismissed, &take.mode.name, "No speech was heard.");
-                self.update_cancel_key();
             }
             return;
         }
         let _ = self.finisher.send(FinishJob {
+            id: take.id,
             mode: take.mode,
             app: take.app,
             heard,
@@ -872,14 +865,6 @@ impl Machine {
         let options = insert_options(&config, app.as_ref());
         if let Err(problem) = self.services.desktop.insert(&self.last_text, &options) {
             self.stage(Stage::Failed, "", problem.to_string());
-        }
-    }
-
-    fn update_cancel_key(&mut self) {
-        let wanted = !self.takes.is_empty();
-        if wanted != self.cancel_bound {
-            self.cancel_bound = wanted;
-            (self.bind_cancel)(wanted);
         }
     }
 
@@ -954,6 +939,7 @@ fn start_finisher(
     services: &Services,
     observer: Observer,
     recording: Arc<AtomicBool>,
+    abandoned: Arc<AtomicU64>,
     inputs: Sender<Input>,
 ) -> Sender<FinishJob> {
     let (jobs, inbox) = mpsc::channel::<FinishJob>();
@@ -965,6 +951,7 @@ fn start_finisher(
         history: Arc::clone(&services.history),
         observer,
         recording,
+        abandoned,
     };
     let _ = std::thread::Builder::new()
         .name("bolo-finisher".into())
@@ -987,9 +974,15 @@ struct Finisher {
     history: Arc<Mutex<History>>,
     observer: Observer,
     recording: Arc<AtomicBool>,
+    abandoned: Arc<AtomicU64>,
 }
 
 impl Finisher {
+    /// Escape was pressed after this dictation.
+    fn is_abandoned(&self, id: u64) -> bool {
+        id < self.abandoned.load(Ordering::SeqCst)
+    }
+
     fn stage(&self, stage: Stage, mode: &str, message: String) {
         // The next recording has already started; leave its overlay alone.
         if !self.recording.load(Ordering::SeqCst) {
@@ -1016,7 +1009,7 @@ impl Finisher {
 
         let outcome = {
             let _hold = self.language.hold(true);
-            let client = if mode.kind == ModeKind::Raw {
+            let client = if mode.kind == ModeKind::Raw || self.is_abandoned(job.id) {
                 Err(LlmError::Loading)
             } else {
                 self.stage(Stage::Rewriting, &mode.name, String::new());
@@ -1033,28 +1026,15 @@ impl Finisher {
             )
         };
 
-        let mut text = outcome.text.clone();
-        if config.output.trailing_space && !text.ends_with(char::is_whitespace) {
-            text.push(' ');
-        }
-        let mut options = insert_options(&config, job.app.as_ref());
-        // Started with the button in Bolo's window: there is nowhere to type.
-        let nowhere = self.desktop.foreground_app().is_some_and(|app| app.is_bolo);
-        if nowhere {
-            options.method = InsertMethod::CopyOnly;
-        }
-        let inserted = self.desktop.insert(&text, &options);
-        let (stage, message) = match &inserted {
-            Ok(()) if nowhere && outcome.notice.is_none() => {
-                (Stage::Done, "Copied. Paste it where you want it.".to_owned())
-            }
-            Ok(()) => (Stage::Done, outcome.notice.clone().unwrap_or_default()),
-            // The text is safe on the clipboard; say so instead of "failed".
-            Err(problem @ PlatformError::ElevatedTarget { .. }) => (Stage::Done, problem.to_string()),
-            Err(problem) => {
-                let _ = self.desktop.copy(&text);
-                (Stage::Failed, format!("{problem} The text is on the clipboard."))
-            }
+        let is_wanted = !self.is_abandoned(job.id);
+        let (stage, message) = if is_wanted {
+            self.insert(&outcome, job.app.as_ref(), &config)
+        } else {
+            // Nothing is lost: it can be copied there.
+            (
+                Stage::Dismissed,
+                "Stopped with Esc, so it was not inserted.".to_owned(),
+            )
         };
 
         let mut entry = Entry::new(EntryKind::Dictation);
@@ -1086,7 +1066,8 @@ impl Finisher {
             entry.id = history.add(&entry, &[]).unwrap_or(0);
             let _ = history.delete_older_than(config.history.keep_days);
         }
-        self.stage(stage, &mode.name, message);
+        // After Escape nothing comes back onto the screen.
+        self.stage(stage, &mode.name, if is_wanted { message } else { String::new() });
         (self.observer)(Update::Finished {
             entry: Box::new(entry),
         });
@@ -1096,6 +1077,32 @@ impl Finisher {
             prompt::preamble(mode, &config.vocabulary, config.llm.strict),
         );
         outcome.text
+    }
+
+    /// Put the text where the cursor is. Returns what to say about it.
+    fn insert(&self, outcome: &rewrite::Outcome, app: Option<&AppInfo>, config: &Config) -> (Stage, String) {
+        let mut text = outcome.text.clone();
+        if config.output.trailing_space && !text.ends_with(char::is_whitespace) {
+            text.push(' ');
+        }
+        let mut options = insert_options(config, app);
+        // Started with the button in Bolo's window: there is nowhere to type.
+        let nowhere = self.desktop.foreground_app().is_some_and(|app| app.is_bolo);
+        if nowhere {
+            options.method = InsertMethod::CopyOnly;
+        }
+        match self.desktop.insert(&text, &options) {
+            Ok(()) if nowhere && outcome.notice.is_none() => {
+                (Stage::Done, "Copied. Paste it where you want it.".to_owned())
+            }
+            Ok(()) => (Stage::Done, outcome.notice.clone().unwrap_or_default()),
+            // The text is safe on the clipboard; say so instead of "failed".
+            Err(problem @ PlatformError::ElevatedTarget { .. }) => (Stage::Done, problem.to_string()),
+            Err(problem) => {
+                let _ = self.desktop.copy(&text);
+                (Stage::Failed, format!("{problem} The text is on the clipboard."))
+            }
+        }
     }
 }
 

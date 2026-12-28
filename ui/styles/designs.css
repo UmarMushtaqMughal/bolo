@@ -1,0 +1,137 @@
+/* The two designs of what shows that Bolo listens: the orb and the mini. They
+   appear in the overlay and as pictures in the settings, and float over
+   anything, so they do not follow the light or dark theme. On Windows the mini
+   above other windows is drawn by mini/look.rs, which has the same measures. */
+
+/* The orb draws itself. This stands in where WebGL is not available. */
+.orb.plain {
+  width: 72px;
+  height: 72px;
+  margin-block: 14px;
+  border-radius: 50%;
+  background:
+    radial-gradient(60% 34% at 50% 16%, rgb(255 255 255 / 45%), transparent),
+    radial-gradient(48% 48% at 32% 58%, #14c8a8, transparent),
+    radial-gradient(46% 46% at 70% 56%, #ff9f1a, transparent),
+    #0a1c1e;
+  box-shadow: 0 0 calc(10px + var(--level) * 26px) rgb(99 210 188 / 60%);
+}
+
+.mini {
+  /* Only the bars have a colour. Green while somebody speaks. */
+  --tone: #15803d;
+  --round: 13.5px;
+  /* Black glass, in front of a page that is blurred behind it. */
+  --glass: linear-gradient(rgb(11 12 15 / 77%), rgb(0 0 0 / 88%));
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-width: 96px;
+  min-height: 27px;
+  padding: 0 16px;
+  border-radius: var(--round);
+  /* The glints shine a little into the glass. */
+  background:
+    radial-gradient(7px 5px at 8px 3px, rgb(255 255 255 / 34%), transparent),
+    radial-gradient(7px 5px at calc(100% - 8px) 3px, rgb(255 255 255 / 34%), transparent),
+    radial-gradient(6px 4px at 8px calc(100% - 3px), rgb(255 255 255 / 22%), transparent),
+    radial-gradient(6px 4px at calc(100% - 8px) calc(100% - 3px), rgb(255 255 255 / 22%), transparent),
+    var(--glass);
+  box-shadow:
+    /* A dark line around the bright one, so that it is seen on white as well. */
+    0 0 0 1px rgb(0 0 0 / 42%),
+    0 0 9px rgb(255 255 255 / 9%),
+    0 8px 20px -7px rgb(0 0 0 / 62%),
+    /* The edge glows inwards, most of all from above. */
+    inset 0 4px 6px -3px rgb(255 255 255 / 36%),
+    inset 0 -3px 5px -3px rgb(255 255 255 / 20%),
+    inset 4px 0 6px -4px rgb(255 255 255 / 24%),
+    inset -4px 0 6px -4px rgb(255 255 255 / 24%);
+}
+
+/* The bright edge, with a glint where each curve begins, … */
+.mini::before,
+.mini::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background:
+    radial-gradient(6px 6px at 7.5px 2px, #fff 25%, transparent),
+    radial-gradient(6px 6px at calc(100% - 7.5px) 2px, #fff 25%, transparent),
+    radial-gradient(5px 5px at 7.5px calc(100% - 2px), #fff 25%, transparent),
+    radial-gradient(5px 5px at calc(100% - 7.5px) calc(100% - 2px), #fff 25%, transparent),
+    linear-gradient(rgb(255 255 255 / 64%), rgb(255 255 255 / 34%) 50%, rgb(255 255 255 / 54%));
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+/* … and its reflection on the inner side of the glass. */
+.mini::after {
+  inset: 2px;
+  border-radius: calc(var(--round) - 2px);
+  background: linear-gradient(rgb(255 255 255 / 34%), rgb(255 255 255 / 9%) 55%, rgb(255 255 255 / 20%));
+}
+
+/* Blue while the words are being written. */
+.mini[data-state="working"] {
+  --tone: #1d4ed8;
+}
+
+/* Red when something went wrong. */
+.mini[data-state="problem"] {
+  --tone: #cf2020;
+}
+
+/* Something to know, and nothing wrong. */
+.mini[data-state="idle"] {
+  --tone: #8b929a;
+}
+
+.bars {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+}
+
+.bars i {
+  width: 3px;
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--tone);
+  /* So that dark bars stand out from dark glass. */
+  box-shadow: 0 0 5px color-mix(in oklab, var(--tone) 65%, transparent);
+  transition:
+    background-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.mini .words {
+  display: none;
+  color: rgb(246 247 248 / 95%);
+  font: 500 12.5px/1.4 var(--text);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 35%);
+  text-wrap: pretty;
+}
+
+/* With a message: fewer bars, and the words beside them. */
+.mini.told {
+  --round: 16px;
+  max-width: 392px;
+  padding: 6px 18px 7px 16px;
+}
+
+.mini.told .bars i:nth-child(n + 6) {
+  display: none;
+}
+
+.mini.told .words {
+  display: block;
+}

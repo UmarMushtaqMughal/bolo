@@ -99,8 +99,8 @@ With both models on the GPU:
 
 | Process | RAM | GPU |
 |---|---|---|
-| App | 47 MB | |
-| Browser engine (7 processes) | 200 MB private | |
+| App | 8 MB private | |
+| Browser engine (7 processes), only with a window or the orb | 270 MB private | |
 | Speech worker | 140 MB | 0.6 GB |
 | Language server | 0.7 GB | 1.5 GB |
 

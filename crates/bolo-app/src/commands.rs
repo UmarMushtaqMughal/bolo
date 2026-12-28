@@ -28,7 +28,7 @@ use crate::meetings::{self, MeetingStatus};
 use crate::state::{lock, AppState, Errand};
 use crate::updates::{self, Answer as UpdateAnswer, UpdateStatus};
 use crate::windows::Placement;
-use crate::{downloads, glass, windows};
+use crate::{downloads, glass, overlay, windows};
 
 type App<'a> = State<'a, Arc<AppState>>;
 type Answer<T> = Result<T, String>;
@@ -47,6 +47,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         pause_shortcuts,
         toggle_dictation,
         cancel_dictation,
+        demonstrate_overlay,
+        overlay_loaded,
         try_mode,
         list_history,
         open_entry,
@@ -200,6 +202,21 @@ fn toggle_dictation(state: App) {
 #[tauri::command]
 fn cancel_dictation(state: App) {
     state.dictation().cancel();
+}
+
+/// Show the chosen design of the overlay for a moment. Commands that are not
+/// async run on the main thread, like everything that moves the overlay.
+#[tauri::command]
+fn demonstrate_overlay(state: App) {
+    if !state.dictating.load(Ordering::SeqCst) {
+        overlay::demonstrate(&state);
+    }
+}
+
+/// The overlay's page can be told now what to show.
+#[tauri::command]
+fn overlay_loaded(state: App) {
+    overlay::on_loaded(&state);
 }
 
 /// Run sample text through a mode that may not be saved yet.

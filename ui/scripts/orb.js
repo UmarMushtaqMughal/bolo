@@ -98,6 +98,10 @@ void main() {
 
 const UNIFORMS = ["size", "time", "level", "work", "alarm", "flash"];
 
+/** Milliseconds between two pictures. A screen could show twice as many, which
+    cost twice as much and look the same. */
+const PAUSE = 30;
+
 function build(canvas) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
   if (!gl) {
@@ -148,6 +152,9 @@ export function createOrb(canvas) {
 
   function draw(moment) {
     frame = requestAnimationFrame(draw);
+    if (moment - last < PAUSE) {
+      return;
+    }
     const step = Math.min(0.05, (moment - last) / 1000);
     last = moment;
     // Loud sounds move it faster.
@@ -183,7 +190,7 @@ export function createOrb(canvas) {
     /** Draws only between start and stop, so a hidden orb costs nothing. */
     start() {
       if (!frame) {
-        last = performance.now();
+        last = 0;
         frame = requestAnimationFrame(draw);
       }
     },

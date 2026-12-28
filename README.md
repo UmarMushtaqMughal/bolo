@@ -11,6 +11,10 @@ While you hold the key, a glowing orb drops from the top of the screen, right be
 
 ![The orb while listening, speaking, writing and when something is wrong](docs/images/orb.jpg)
 
+If that is too much, choose the *Mini* under *Settings → Design*, a small oval of dark glass:
+
+![The mini while speaking, writing and when something is wrong](docs/images/mini.jpg)
+
 ## Install on Windows 10 or 11
 
 Open PowerShell and run:
@@ -74,11 +78,15 @@ and you decide: install it now, later, or skip that version. Your settings, hist
 
 A tap does nothing, so the key keeps working in shortcuts. To choose another key, click it in Bolo's
 window and press the one you want: any Ctrl, Alt or right Shift, Caps Lock, a function key, or a
-combination. *Esc* cancels.
+combination.
+
+*Esc* sends away whatever Bolo shows, also while you still hold the key, and nothing is inserted. What
+Bolo had understood already is kept in *History*.
 
 No window has to stay open. When you close it, Bolo keeps working next to the clock; Windows may hide
 its icon behind the **^** arrow, from where you can drag it out. Right-click it and choose *Quit Bolo* to
-end it. *Settings → Start with Windows* starts it there every time.
+end it. *Settings → Start with Windows* starts it there every time. With the *Mini*, Bolo itself then
+takes about 10 MB of memory, and the models what they need.
 
 ### Modes
 

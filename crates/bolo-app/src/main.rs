@@ -4,6 +4,8 @@ mod commands;
 mod downloads;
 mod glass;
 mod meetings;
+mod mini;
+mod overlay;
 mod state;
 mod tray;
 mod updates;
@@ -49,7 +51,10 @@ fn main() {
             let state = AppState::start(app.handle())?;
             let start_hidden = hidden || state.config().interface.start_hidden;
             app.manage(Arc::clone(&state));
-            windows::create(app.handle(), &state, start_hidden)?;
+            overlay::prepare(&state)?;
+            if !start_hidden {
+                windows::show_main(app.handle());
+            }
             tray::create(app.handle(), &state)?;
             start_hotkeys(&state);
             state.watch_for_administrators();
@@ -67,10 +72,11 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<Arc<AppState>>().shutdown();
-        }
+    app.run(|app, event| match event {
+        // The last window is gone. Bolo stays: only "Quit Bolo" ends it.
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        RunEvent::Exit => app.state::<Arc<AppState>>().shutdown(),
+        _ => {}
     });
 }
 
@@ -84,6 +90,12 @@ fn start_hotkeys(state: &Arc<AppState>) {
                 std::thread::spawn(move || state.next_mode());
             }
         }
+        HotkeyEvent::Pressed(Action::Cancel) => {
+            to_dictation(event);
+            if let Some(state) = weak.upgrade() {
+                overlay::dismiss(&state);
+            }
+        }
         other => to_dictation(other),
     });
     match hotkeys {
@@ -95,7 +107,8 @@ fn start_hotkeys(state: &Arc<AppState>) {
     }
 }
 
-/// The key that cancels a dictation, bound only while there is one.
+/// The key that cancels a dictation and sends the orb away, bound only while it
+/// is on the screen.
 fn escape() -> Shortcut {
     Shortcut::Combination {
         modifiers: Default::default(),

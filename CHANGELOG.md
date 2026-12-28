@@ -2,6 +2,15 @@
 
 The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
 
+## 0.3.0
+
+**A small, quiet design, and Bolo got much lighter.**
+
+- The *Mini*: instead of the orb, a small oval of dark glass appears. Its bars are dark green while you speak, blue while Bolo writes, and red when something went wrong. Choose it under *Settings → Design*, where you also decide between the top and the bottom of the screen.
+- *Esc* sends away whatever Bolo shows: while you speak, while it writes, or a message. Nothing is inserted then, and what Bolo had understood already is kept in *History*.
+- With the Mini and a closed window, Bolo takes about 10 MB of memory instead of 280 MB, not counting the models. Before, a browser engine was always running for its windows.
+- Switching the mode while you speak no longer hides that Bolo still listens.
+
 ## 0.2.3
 
 - Bolo finds new versions also where many people share one internet address, as they do with many providers. GitHub allows such an address only 60 questions an hour, and Bolo had to try again later. It now asks in a way that has no such limit.

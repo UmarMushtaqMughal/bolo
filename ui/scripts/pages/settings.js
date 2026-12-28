@@ -1,4 +1,5 @@
 import { call } from "../bridge.js";
+import { designChoice } from "../designs.js";
 import { confirmAction, fill, h, megabytes, row, segmented, toast, toggle, when } from "../dom.js";
 import { LANGUAGES } from "../languages.js";
 import { shortcutButton } from "../shortcut.js";
@@ -77,6 +78,9 @@ export function render(container) {
           ),
         row("Start and stop sounds", null, toggle("Start and stop sounds", config.audio.sounds, quietly("audio.sounds"))),
       ),
+
+      h("h2", { class: "group" }, "Design"),
+      designRows(config.interface),
 
       h("h2", { class: "group" }, "Speech"),
       h(
@@ -221,41 +225,6 @@ export function render(container) {
       h("h2", { class: "group" }, "Permissions"),
       permissions,
 
-      h("h2", { class: "group" }, "Appearance"),
-      h(
-        "section",
-        { class: "sheet rows" },
-        row(
-          "Theme",
-          null,
-          segmented(
-            "Theme",
-            [
-              ["system", "System"],
-              ["light", "Light"],
-              ["dark", "Dark"],
-            ],
-            config.interface.theme,
-            quietly("interface.theme"),
-          ),
-        ),
-        row("Glass", "Lets your wallpaper shine through this window.", toggle("Glass", config.interface.glass, quietly("interface.glass"))),
-        row(
-          "Where the orb appears",
-          null,
-          segmented(
-            "Where the orb appears",
-            [
-              ["top", "Below the camera"],
-              ["bottom", "Bottom"],
-            ],
-            config.interface.overlay,
-            quietly("interface.overlay"),
-          ),
-        ),
-        row("Show words while speaking", null, toggle("Show words while speaking", config.interface.live_preview, quietly("interface.live_preview"))),
-      ),
-
       h("h2", { class: "group" }, "Starting and closing"),
       h(
         "section",
@@ -297,6 +266,76 @@ export function render(container) {
       ),
     );
     drawVersion();
+  }
+
+  function designRows(look) {
+    const words = row(
+      "Show words while speaking",
+      "Below the orb.",
+      toggle("Show words while speaking", look.live_preview, quietly("interface.live_preview")),
+    );
+    words.hidden = look.overlay_design !== "orb";
+    const choose = async (design) => {
+      words.hidden = design !== "orb";
+      try {
+        await set("interface.overlay_design")(design);
+        // So that it is seen where it will be.
+        await call("demonstrate_overlay");
+      } catch {
+        draw();
+      }
+    };
+    return h(
+      "section",
+      { class: "sheet rows" },
+      h(
+        "div",
+        { class: "row designs-row" },
+        h(
+          "div",
+          { class: "row-text" },
+          h("h3", {}, "What you see while you speak"),
+          h("p", {}, "Choose one and it shows itself on your screen for a moment. Esc sends it away at any time, whatever it is showing."),
+        ),
+        designChoice(look.overlay_design, choose),
+      ),
+      row(
+        "Where it appears",
+        null,
+        segmented(
+          "Where it appears",
+          [
+            ["top", "Below the camera"],
+            ["bottom", "Bottom"],
+          ],
+          look.overlay,
+          (edge) =>
+            set("interface.overlay")(edge)
+              .then(() => call("demonstrate_overlay"))
+              .catch(draw),
+        ),
+      ),
+      words,
+      row(
+        "Theme",
+        "The colours of this window.",
+        segmented(
+          "Theme",
+          [
+            ["system", "System"],
+            ["light", "Light"],
+            ["dark", "Dark"],
+          ],
+          look.theme,
+          quietly("interface.theme"),
+        ),
+      ),
+      row(
+        "Glass",
+        "Lets your wallpaper shine through this window, and the colours of your screen through the mini.",
+        toggle("Glass", look.glass, quietly("interface.glass")),
+      ),
+    );
   }
 
   /** The speech model in use can be told which of many languages is spoken. */

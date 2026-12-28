@@ -347,6 +347,18 @@ pub enum Theme {
     Dark,
 }
 
+/// What shows that Bolo listens and works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayDesign {
+    /// A glowing ball, and below it the words so far.
+    #[default]
+    Orb,
+    /// A small oval with a few bars: green while you speak, blue while it works,
+    /// red when something went wrong.
+    Mini,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OverlayPosition {
@@ -360,10 +372,12 @@ pub enum OverlayPosition {
 #[serde(default)]
 pub struct InterfaceConfig {
     pub theme: Theme,
+    pub overlay_design: OverlayDesign,
     pub overlay: OverlayPosition,
-    /// Show the words so far while recording.
+    /// Show the words so far while recording. Only the orb does.
     pub live_preview: bool,
-    /// Show the wallpaper softly through the window. Off uses a plain colour.
+    /// Show the wallpaper softly through the window, and the colours of the
+    /// screen through the mini. Off uses plain colours.
     pub glass: bool,
     pub start_hidden: bool,
     pub start_with_system: bool,
@@ -373,6 +387,7 @@ impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            overlay_design: OverlayDesign::Orb,
             overlay: OverlayPosition::Top,
             live_preview: true,
             glass: true,

@@ -2,10 +2,11 @@
 //!
 //! Normal shortcuts use `RegisterHotKey`: Windows tells Bolo when that one
 //! combination is pressed, and Bolo never sees other keys. Only a lone modifier
-//! such as Right Ctrl needs a keyboard hook, which exists just while such a
-//! shortcut is set. It compares key codes and stores nothing.
+//! such as Right Ctrl needs a keyboard hook, and so does Escape, which has to
+//! work while the key for dictating is still down. The hook exists just while
+//! one of them is wanted. It compares key codes and stores nothing.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -13,7 +14,8 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    MOD_WIN, VIRTUAL_KEY, VK_CAPITAL, VK_LCONTROL, VK_LMENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+    MOD_WIN, VIRTUAL_KEY, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+    VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, MsgWaitForMultipleObjects, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -96,10 +98,46 @@ struct Watched {
     interrupted: bool,
 }
 
+/// Escape, for as long as it belongs to Bolo.
+#[derive(Debug, Clone, Copy, Default)]
+struct Escape {
+    wanted: bool,
+    /// Pressed and not let go yet. Until then nobody else gets it, or a dialog
+    /// would close when the key repeats.
+    down: bool,
+}
+
+/// What to do with a key that may be Escape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Not for Bolo.
+    PassOn,
+    /// Bolo's, and it was just pressed.
+    Tell,
+    /// Bolo's, but no news.
+    Keep,
+}
+
+impl Escape {
+    fn judge(&mut self, key: u32, pressed: bool) -> Verdict {
+        if key != u32::from(VK_ESCAPE.0) || !(self.wanted || self.down) {
+            return Verdict::PassOn;
+        }
+        let was_down = std::mem::replace(&mut self.down, pressed);
+        match (pressed, was_down) {
+            (true, false) => Verdict::Tell,
+            // It was already down before Bolo wanted it.
+            (false, false) => Verdict::PassOn,
+            _ => Verdict::Keep,
+        }
+    }
+}
+
 thread_local! {
     /// The hook procedure has no user data, so it finds its state here. Windows
     /// always calls it on the thread that installed it.
     static WATCHED: RefCell<Option<Watched>> = const { RefCell::new(None) };
+    static ESCAPE: Cell<Escape> = const { Cell::new(Escape { wanted: false, down: false }) };
     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
 }
 
@@ -158,14 +196,16 @@ fn run(on_event: Listener, inbox: &Receiver<Command>, ready: &Sender<u32>) {
                             match command {
                                 Command::Quit => break 'running,
                                 Command::Bind(action, shortcut, reply) => {
-                                    unbind(action, &mut registered, &mut held, &mut hook);
-                                    let result = shortcut.map_or(Ok(()), |shortcut| {
-                                        bind(action, &shortcut, &mut registered, &mut hook)
-                                    });
+                                    unbind(action, &mut registered, &mut held);
+                                    let result = shortcut
+                                        .map_or(Ok(()), |shortcut| bind(action, &shortcut, &mut registered))
+                                        .and_then(|()| adjust(&mut hook));
                                     let _ = reply.send(result);
                                 }
                             }
                         }
+                        // Escape may have been let go only now.
+                        let _ = adjust(&mut hook);
                     }
                     _ => {}
                 }
@@ -179,16 +219,33 @@ fn run(on_event: Listener, inbox: &Receiver<Command>, ready: &Sender<u32>) {
             });
         }
         for action in ACTIONS {
-            unbind(action, &mut registered, &mut held, &mut hook);
+            unbind(action, &mut registered, &mut held);
+        }
+        ESCAPE.set(Escape::default());
+        let _ = adjust(&mut hook);
+    }
+}
+
+/// Have the hook exactly while it is needed.
+unsafe fn adjust(hook: &mut Option<HHOOK>) -> Result<()> {
+    let escape = ESCAPE.get();
+    let is_needed = escape.wanted || escape.down || WATCHED.with_borrow(Option::is_some);
+    if is_needed && hook.is_none() {
+        let installed = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0)
+            .map_err(|error| PlatformError::Other(error.message()))?;
+        *hook = Some(installed);
+    } else if !is_needed {
+        if let Some(hook) = hook.take() {
+            let _ = UnhookWindowsHookEx(hook);
         }
     }
+    Ok(())
 }
 
 unsafe fn unbind(
     action: Action,
     registered: &mut Vec<(Action, VIRTUAL_KEY)>,
     held: &mut Vec<(Action, VIRTUAL_KEY)>,
-    hook: &mut Option<HHOOK>,
 ) {
     if registered.iter().any(|(bound, _)| *bound == action) {
         let _ = UnregisterHotKey(None, id(action));
@@ -199,9 +256,12 @@ unsafe fn unbind(
         WATCHED.with_borrow(|watched| watched.as_ref().is_some_and(|watched| watched.action == action));
     if is_watched {
         WATCHED.set(None);
-        if let Some(hook) = hook.take() {
-            let _ = UnhookWindowsHookEx(hook);
-        }
+    }
+    if action == Action::Cancel {
+        ESCAPE.set(Escape {
+            wanted: false,
+            ..ESCAPE.get()
+        });
     }
 }
 
@@ -209,8 +269,20 @@ unsafe fn bind(
     action: Action,
     shortcut: &Shortcut,
     registered: &mut Vec<(Action, VIRTUAL_KEY)>,
-    hook: &mut Option<HHOOK>,
 ) -> Result<()> {
+    if action == Action::Cancel {
+        ESCAPE.set(Escape {
+            wanted: true,
+            ..ESCAPE.get()
+        });
+        // The hook hears nothing while a program that runs as administrator is in
+        // front. This does, but only without other keys, and only if no other
+        // program has asked for Escape before.
+        if RegisterHotKey(None, id(action), MOD_NOREPEAT, u32::from(VK_ESCAPE.0)).is_ok() {
+            registered.push((action, VK_ESCAPE));
+        }
+        return Ok(());
+    }
     match shortcut {
         Shortcut::Combination { modifiers, key } => {
             let key = virtual_key(key).ok_or_else(|| PlatformError::BadShortcut(shortcut.to_string()))?;
@@ -245,9 +317,6 @@ unsafe fn bind(
                 down: false,
                 interrupted: false,
             }));
-            let installed = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0)
-                .map_err(|error| PlatformError::Other(error.message()))?;
-            *hook = Some(installed);
         }
     }
     Ok(())
@@ -261,6 +330,18 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
         // Not Bolo's own Ctrl+V. Keys from other programs count: that is how a
         // mouse button or a remapped key can be the key to hold.
         if key.dwExtraInfo != OWN_INPUT {
+            let mut escape = ESCAPE.get();
+            let verdict = escape.judge(key.vkCode, pressed);
+            ESCAPE.set(escape);
+            if verdict != Verdict::PassOn {
+                if verdict == Verdict::Tell {
+                    notify(HotkeyEvent::Pressed(Action::Cancel));
+                } else if !escape.wanted && !escape.down {
+                    // The hook may not be needed any more, but cannot go from here.
+                    let _ = PostThreadMessageW(GetCurrentThreadId(), WM_COMMANDS, WPARAM(0), LPARAM(0));
+                }
+                return LRESULT(1);
+            }
             if let Some(event) = WATCHED.with_borrow_mut(|watched| track(watched, key.vkCode, pressed)) {
                 notify(event);
             }
@@ -395,6 +476,26 @@ mod tests {
         assert_eq!(press(0x43, true), None);
         assert_eq!(press(right_ctrl, false), None, "already interrupted");
         assert_eq!(press(0x43, true), None, "other keys alone are ignored");
+    }
+
+    #[test]
+    fn escape_belongs_to_bolo_only_while_it_is_wanted() {
+        let key = u32::from(VK_ESCAPE.0);
+        let mut escape = Escape::default();
+        assert_eq!(escape.judge(key, true), Verdict::PassOn, "nothing to send away");
+        escape.wanted = true;
+        assert_eq!(escape.judge(key, false), Verdict::PassOn, "was down before");
+        assert_eq!(escape.judge(0x41, true), Verdict::PassOn, "another key");
+        assert_eq!(escape.judge(key, true), Verdict::Tell);
+        // The orb is gone, but the finger is still on the key.
+        escape.wanted = false;
+        assert_eq!(escape.judge(key, true), Verdict::Keep, "key repeat");
+        assert_eq!(escape.judge(key, false), Verdict::Keep);
+        assert_eq!(
+            escape.judge(key, true),
+            Verdict::PassOn,
+            "the next one is for the app"
+        );
     }
 
     #[test]

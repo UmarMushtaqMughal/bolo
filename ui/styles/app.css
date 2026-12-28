@@ -631,6 +631,105 @@ kbd {
   width: 200px;
 }
 
+/* The choice of a design: pictures of both on a small piece of screen. */
+.designs-row {
+  display: block;
+}
+
+.designs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.design {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  padding: 7px 7px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+
+.design:hover {
+  background: var(--sheet-hover);
+}
+
+.design:has(input:checked) {
+  border-color: var(--teal);
+  background: var(--sheet-raised);
+}
+
+.design:has(input:focus-visible) {
+  outline: 2px solid var(--marigold);
+  outline-offset: 2px;
+}
+
+.design-screen {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  height: 106px;
+  overflow: hidden;
+  border-radius: 9px;
+  background:
+    radial-gradient(70% 90% at 18% 96%, #ee9b62, transparent),
+    radial-gradient(80% 100% at 88% 90%, #3f76b8, transparent),
+    linear-gradient(#93b8bf, #cbd8cf);
+}
+
+/* The camera, and the edge of the screen it sits in. */
+.design-screen::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 11px;
+  background: radial-gradient(circle at 50% 50%, #3d5158 0 1.6px, transparent 2.3px), #0b0d0f;
+}
+
+.design-screen .orb {
+  width: 92px;
+  height: 92px;
+  margin-top: 6px;
+}
+
+.design-screen .orb.plain {
+  width: 58px;
+  height: 58px;
+  margin-top: 24px;
+}
+
+.design-screen .mini {
+  margin-top: 19px;
+  backdrop-filter: blur(16px) saturate(2);
+}
+
+.design-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 11px 7px 0;
+  font: 600 14px/1.4 var(--text);
+}
+
+.design-name input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.design-name input:focus-visible {
+  outline: none;
+}
+
+.design-text {
+  margin: 2px 7px 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
 .row .lamp {
   color: inherit;
   font-size: inherit;

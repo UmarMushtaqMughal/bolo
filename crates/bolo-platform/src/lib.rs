@@ -10,6 +10,7 @@
 //! Windows is the complete, tested adapter. The other one is portable and is
 //! compiled in CI, but has not been exercised on real desktops yet.
 
+pub mod pane;
 mod shortcut;
 
 #[cfg(not(windows))]
@@ -56,7 +57,7 @@ pub enum Action {
     Dictate,
     NextMode,
     PasteLast,
-    /// Escape, bound only while recording.
+    /// Escape, bound only while Bolo shows something above the other windows.
     Cancel,
 }
 

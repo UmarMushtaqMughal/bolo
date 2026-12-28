@@ -9,7 +9,9 @@ mod microphone;
 mod network;
 pub mod overlay;
 pub mod package;
+pub mod pane;
 mod rights;
+pub mod screen;
 mod selection;
 mod wallpaper;
 

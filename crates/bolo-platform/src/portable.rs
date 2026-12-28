@@ -51,6 +51,43 @@ pub mod package {
     }
 }
 
+/// Nothing is drawn without a page yet.
+pub mod pane {
+    use std::time::Duration;
+
+    use crate::pane::{Letters, Screen};
+
+    pub struct Pane;
+
+    impl Pane {
+        pub fn new() -> Option<Self> {
+            None
+        }
+
+        pub fn show(&mut self, _pixels: &[u32], _width: usize, _place: (i32, i32), _opacity: f32) {}
+
+        pub fn rest(&self, time: Duration) {
+            std::thread::sleep(time);
+        }
+    }
+
+    pub fn letters(_text: &str, _size: f32, _room: usize) -> Letters {
+        Letters::default()
+    }
+
+    pub fn prefers_calm() -> bool {
+        false
+    }
+
+    pub fn screen_in_use() -> Option<Screen> {
+        None
+    }
+
+    pub fn pixels(_area: (i32, i32, i32, i32), _width: u32, _height: u32) -> Option<Vec<[u8; 3]>> {
+        None
+    }
+}
+
 pub fn has_privileged_twin(_window_class: &str) -> bool {
     false
 }

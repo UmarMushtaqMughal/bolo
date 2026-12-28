@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use crate::state::{lock, AppState, Errand};
-use crate::{tray, windows};
+use crate::{overlay, tray, windows};
 
 /// The new version is started with this, so that it can say it is there.
 pub const UPDATED: &str = "--updated";
@@ -295,7 +295,8 @@ pub fn finish(state: &Arc<AppState>, is_new: bool) {
         if is_new {
             // The orb's page has to be there first.
             std::thread::sleep(Duration::from_secs(3));
-            state.note(
+            overlay::note(
+                &state,
                 format!("Bolo is now version {}.", update::current()),
                 Duration::from_secs(4),
             );
