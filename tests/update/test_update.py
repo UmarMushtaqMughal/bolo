@@ -1,0 +1,141 @@
+"""Updates an old Bolo to the newest release, the way a user would.
+
+    python test_update.py files <folder with an older bolo.exe>
+    python test_update.py msix <older package> <certificate>
+
+For a computer that nobody uses: it starts Bolo, presses "Install now", and with
+`msix` it installs the package and trusts its certificate, which needs
+administrator rights. .github/workflows/update-test.yml does all of it.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from devtools import ENVIRONMENT, find_page
+
+NAME = "therajpoots.Bolo"
+NEWEST = "https://api.github.com/repos/therajpoots/bolo/releases/latest"
+
+
+def powershell(script):
+    # Windows PowerShell, because the commands for packages belong to it.
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr or done.stdout)
+    return done.stdout.strip()
+
+
+def check(what, condition):
+    if not condition:
+        raise SystemExit(f"FAILED  {what}")
+    print(f"ok      {what}", flush=True)
+
+
+def wait_for(what, condition, seconds=120):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            check(what, True)
+            return
+        time.sleep(1)
+    check(what, False)
+
+
+def newest_version():
+    with urllib.request.urlopen(NEWEST, timeout=30) as answer:
+        return json.load(answer)["tag_name"].lstrip("v")
+
+
+def running():
+    """Command lines of all windows of Bolo, without its helpers."""
+    lines = powershell(
+        "Get-CimInstance Win32_Process -Filter \"Name='bolo.exe'\" | ForEach-Object { $_.CommandLine }"
+    ).splitlines()
+    return [line for line in lines if "--speech-worker" not in line and "--list-devices" not in line]
+
+
+def press_install(pictures):
+    """Look for a new version, wait for the question and say yes."""
+    main = find_page("Bolo")
+    old = main.run("window.__TAURI__.core.invoke('snapshot').then((snapshot) => snapshot.version)")
+    print(f"        {old} is running", flush=True)
+    main.run("window.__TAURI__.core.invoke('look_for_update')")
+    offer = find_page("New version of Bolo", seconds=180)
+    wait_for("the question is drawn", lambda: offer.run("Boolean(document.querySelector('.offer .primary'))"))
+    text = offer.run("document.getElementById('offer').innerText")
+    newest = newest_version()
+    check(f"it offers {newest}", f"Bolo {newest} is ready" in text and f"You have {old}" in text)
+    check("it says what is new", len(offer.run("document.querySelector('.offer .sheet').innerText")) > 40)
+    pictures.mkdir(parents=True, exist_ok=True)
+    (pictures / "question.png").write_bytes(offer.picture())
+    closed = "window.__TAURI__.core.invoke('network_report').then((report) => report.enforced && !report.errands.length)"
+    check("the network is closed again", main.run(closed))
+    # The answer never comes: Bolo ends on the way.
+    offer.call("Runtime.evaluate", expression="document.querySelector('.offer .primary').click()")
+    return newest
+
+
+def test_files(source, pictures):
+    folder = Path(tempfile.mkdtemp(prefix="bolo-update-"))
+    program = folder / "Bolo"
+    shutil.copytree(source, program)
+    (program / "data").mkdir(exist_ok=True)
+    subprocess.Popen([program / "bolo.exe"], cwd=program, env={**os.environ, **ENVIRONMENT})
+    try:
+        newest = press_install(pictures)
+        wait_for("the new version is started", lambda: any("--updated" in line for line in running()))
+        after = find_page("Bolo")
+        version = after.run("window.__TAURI__.core.invoke('snapshot').then((snapshot) => snapshot.version)")
+        check(f"it is {newest}", version == newest)
+        stated = subprocess.run([program / "bolo-cli.exe", "--version"], capture_output=True, text=True).stdout
+        check("the command line is new as well", newest in stated)
+        wait_for("the old files are gone", lambda: not list(program.glob("*.old")) and not list(program.glob("*.new")))
+        reachable = after.run("window.__TAURI__.core.invoke('look_for_update').then(() => true)")
+        wait_for(
+            "the new one can reach GitHub too",
+            lambda: reachable
+            and after.run("window.__TAURI__.core.invoke('update_status').then((status) => status.state)") == "newest",
+        )
+    finally:
+        subprocess.run(["taskkill", "/IM", "bolo.exe", "/T", "/F"], capture_output=True)
+
+
+def test_msix(package, certificate, pictures):
+    powershell(f"Import-Certificate '{certificate}' -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople | Out-Null")
+    powershell(f"Add-AppxPackage '{package}'")
+    installed = lambda: powershell(f"(Get-AppxPackage {NAME}).Version")
+    family = powershell(f"(Get-AppxPackage {NAME}).PackageFamilyName")
+    print(f"        {family} {installed()}", flush=True)
+    entrance = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WindowsApps" / family / "bolo.exe"
+    subprocess.Popen([str(entrance)], env={**os.environ, **ENVIRONMENT})
+    try:
+        newest = press_install(pictures)
+        wait_for("Windows has replaced the package", lambda: installed() == f"{newest}.0", seconds=240)
+        wait_for("the new version is started", lambda: any("--updated" in line for line in running()))
+        time.sleep(8)
+        check("it stays", any(newest in line for line in running()))
+        data = Path(os.environ["LOCALAPPDATA"]) / "Packages" / family / "LocalState"
+        check("the data is still there", (data / "history.db").exists() and (data / "memory.json").exists())
+    finally:
+        subprocess.run(["taskkill", "/IM", "bolo.exe", "/T", "/F"], capture_output=True)
+        time.sleep(2)
+        powershell(f"Get-AppxPackage {NAME} | Remove-AppxPackage")
+
+
+if __name__ == "__main__":
+    kind, *arguments = sys.argv[1:]
+    places = [Path(argument).resolve() for argument in arguments]
+    target = Path("pictures").resolve() / kind
+    {"files": test_files, "msix": test_msix}[kind](*places, target)
+    print(f"Updated by {kind}.")

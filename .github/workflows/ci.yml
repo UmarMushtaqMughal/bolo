@@ -48,3 +48,9 @@ jobs:
           ./target/release/bolo-cli --data ./ci-data schema > /dev/null
           ./target/release/bolo-cli --data ./ci-data setup --dry-run
           ./target/release/bolo-cli --data ./ci-data smoke fallback
+      - name: The package can be built
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (./target/release/bolo-cli.exe --version).Split(' ')[-1]
+          ./packaging/build.ps1 -Version $version -Out ci-data/bolo.msix

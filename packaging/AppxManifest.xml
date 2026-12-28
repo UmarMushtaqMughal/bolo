@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bolo as a Windows package (MSIX). build.ps1 fills in the version. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:win32dependencies="http://schemas.microsoft.com/appx/manifest/externaldependencies"
+  IgnorableNamespaces="uap uap5 uap10 desktop desktop4 rescap win32dependencies">
+
+  <!-- Windows recognises an update by the same name and publisher, so neither
+       may ever change. The publisher is the subject of the certificate. -->
+  <Identity Name="therajpoots.Bolo" Publisher="CN=Rana Talha Khalid" Version="0.0.0.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Bolo</DisplayName>
+    <PublisherDisplayName>Rana Talha Khalid</PublisherDisplayName>
+    <Description>Hold a key, speak Roman Urdu or English, let go. The text appears where your cursor is. Works offline.</Description>
+    <Logo>images\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <!-- Draws the window. Part of Windows 11; App Installer adds it on Windows 10. -->
+    <win32dependencies:ExternalDependency
+      Name="Microsoft.WebView2"
+      Publisher="CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      MinVersion="100.0.0.0"
+      Optional="true" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Bolo" Executable="bolo.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Bolo"
+        Description="Speak Roman Urdu or English into any app"
+        BackgroundColor="transparent"
+        Square150x150Logo="images\Square150x150Logo.png"
+        Square44x44Logo="images\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Also the way to start Bolo as administrator, see package.rs. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="bolo.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="bolo.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+        <!-- Off until it is switched on in Bolo's settings. -->
+        <desktop:Extension Category="windows.startupTask" Executable="bolo.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--hidden">
+          <desktop:StartupTask TaskId="BoloStartup" Enabled="false" DisplayName="Bolo" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+
+    <Application Id="CommandLine" Executable="bolo-cli.exe" EntryPoint="Windows.FullTrustApplication"
+      desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
+      <uap:VisualElements
+        AppListEntry="none"
+        DisplayName="Bolo command line"
+        Description="Setup, checks and file transcription without a window"
+        BackgroundColor="transparent"
+        Square150x150Logo="images\Square150x150Logo.png"
+        Square44x44Logo="images\Square44x44Logo.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="bolo-cli.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console">
+            <uap5:ExecutionAlias Alias="bolo-cli.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="allowElevation" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>
