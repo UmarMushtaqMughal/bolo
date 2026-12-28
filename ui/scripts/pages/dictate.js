@@ -23,7 +23,7 @@ export function render(container, { open }) {
     mark.element,
   );
   const modes = h("div", { class: "chips", role: "radiogroup", "aria-label": "Mode" });
-  const notes = h("div", { class: "notes" });
+  const notes = h("div", { class: "hints" });
   const arriving = h("p", {});
   const result = h("section", { class: "sheet result" });
   const summary = h("p", { class: "summary" });

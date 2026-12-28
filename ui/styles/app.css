@@ -751,7 +751,7 @@ kbd {
     var(--lift);
 }
 
-.notes:not(:empty) {
+.hints:not(:empty) {
   display: grid;
   gap: 6px;
   margin: 26px 4px -8px;
