@@ -130,7 +130,11 @@ try {
     Stop-Bolo
     New-Item -ItemType Directory -Force $Folder | Out-Null
     if ($Portable) { New-Item -ItemType Directory -Force (Join-Path $Folder 'data') | Out-Null }
-    Get-ChildItem $new -File -Recurse | Copy-Item -Destination $Folder -Force
+    try {
+        Get-ChildItem $new -File -Recurse | Copy-Item -Destination $Folder -Force
+    } catch [IO.IOException] {
+        throw 'Bolo is still running, perhaps as administrator. Quit it with its icon in the notification area, then run this again.'
+    }
     Install-WebView
 } finally {
     Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
