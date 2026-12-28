@@ -46,7 +46,7 @@ pub struct AppState {
     /// A program that ran as administrator, where Bolo cannot hear the key.
     out_of_reach: Mutex<Option<String>>,
     /// From the key until the text is in place.
-    dictating: AtomicBool,
+    pub dictating: AtomicBool,
     /// Set to stop the download that is running.
     pub cancel_install: AtomicBool,
     pub installing: AtomicBool,

@@ -230,12 +230,17 @@ pub fn write_notes(
     // A long meeting can take longer than the time after which an idle model
     // is unloaded.
     let _hold = state.language.hold(false);
-    // Starts the language model if it is not running.
-    state.language.prepare(Vec::new());
     let client = state
         .language
-        .client(Duration::from_secs(150))
+        .start(Duration::from_secs(150))
         .map_err(|problem| format!("Notes were not written: {problem}."))?;
+    let report = |share| {
+        // Somebody who dictates goes first.
+        while state.dictating.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        report(share);
+    };
     let notes = meeting::write_notes(segments, &config.meetings, &client, report)
         .map_err(|problem| format!("Notes were not written: {problem}."))?;
     lock(&state.history)

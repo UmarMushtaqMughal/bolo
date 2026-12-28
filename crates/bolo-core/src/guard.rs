@@ -168,6 +168,16 @@ pub fn copied_from_examples(examples: &[Example], source: &str, written: &str) -
     unsupported(&copied, &said)
 }
 
+/// How many of the words that matter in `what` also occur in `text`, and how many
+/// there are. `vague` are words that do not matter.
+pub(crate) fn shared_words(what: &str, text: &str, vague: &[&str]) -> (usize, usize) {
+    let is_content =
+        |word: &String| word.len() > 1 && !COMMON.contains(&word.as_str()) && !vague.contains(&word.as_str());
+    let content: Vec<String> = words(what).into_iter().filter(is_content).collect();
+    let missing = unsupported(&content, &words(text));
+    (content.len() - missing.len(), content.len())
+}
+
 /// Remove what models wrap around an answer: reasoning blocks, echoed tags,
 /// "Here is the corrected text:", quotes and code fences around the whole reply.
 pub(crate) fn strip_wrapping(reply: &str) -> String {

@@ -13,7 +13,7 @@ use bolo_core::hardware::{self, Hardware, Recommendation};
 use bolo_core::history::{Entry, EntryKind, Statistics, TimedText};
 use bolo_core::modes::{self, Mode, ModeKind};
 use bolo_core::rewrite::{self, Outcome};
-use bolo_core::{prompt, Config};
+use bolo_core::{notes, prompt, Config};
 use bolo_platform::{Permission, Shortcut};
 use bolo_runtime::files::Job;
 use bolo_runtime::language::{LanguageService, LanguageStatus};
@@ -102,6 +102,8 @@ struct Snapshot {
     problems: Vec<String>,
     out_of_reach: Option<String>,
     data_folder: String,
+    /// What the user is called in meeting notes unless they say otherwise.
+    account_name: Option<String>,
     recommendation: Recommendation,
     update: UpdateStatus,
 }
@@ -151,6 +153,7 @@ fn snapshot(state: App) -> Snapshot {
         problems: state.problems(),
         out_of_reach: state.out_of_reach(),
         data_folder: state.paths.root().display().to_string(),
+        account_name: notes::account_name(),
         update: updates::status(&state),
     }
 }

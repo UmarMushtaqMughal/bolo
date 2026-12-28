@@ -627,6 +627,10 @@ kbd {
   width: 280px;
 }
 
+.row-control input[type="text"] {
+  width: 200px;
+}
+
 .row .lamp {
   color: inherit;
   font-size: inherit;

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::modes::{self, Mode};
 use crate::vocabulary::Vocabulary;
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -317,6 +317,9 @@ pub struct MeetingConfig {
     /// Tell remote speakers apart. Needs the optional speaker model.
     pub detect_speakers: bool,
     pub summarize: bool,
+    /// What you are called in the notes. Empty: the name of your account on this
+    /// computer.
+    pub my_name: String,
     pub notes_prompt: String,
     /// Keep the recordings after they are transcribed.
     pub keep_audio: bool,
@@ -328,6 +331,7 @@ impl Default for MeetingConfig {
             capture_system_audio: true,
             detect_speakers: false,
             summarize: true,
+            my_name: String::new(),
             notes_prompt: modes::MEETING_NOTES_PROMPT.into(),
             keep_audio: true,
         }
@@ -459,6 +463,13 @@ impl Config {
             }
             self.interface.start_hidden = false;
         }
+        // What came with Bolo is written down with all other settings. Nobody
+        // chose it, so a better one takes its place.
+        let first_line =
+            "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.";
+        if self.version < 3 && self.meetings.notes_prompt.starts_with(first_line) {
+            self.meetings.notes_prompt = modes::MEETING_NOTES_PROMPT.into();
+        }
         self.version = CONFIG_VERSION;
         self.speech.window_seconds = self.speech.window_seconds.clamp(10, 30);
         self.audio.max_seconds = self.audio.max_seconds.clamp(5, 3_600);
@@ -570,12 +581,14 @@ mod tests {
         let path = temporary("version-1");
         fs::write(
             &path,
-            r#"{"version": 1, "speech": {"language": "ur"}, "interface": {"start_hidden": true}}"#,
+            r#"{"version": 1, "speech": {"language": "ur"}, "interface": {"start_hidden": true},
+                "meetings": {"notes_prompt": "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.\\nAnd so on."}}"#,
         )
         .unwrap();
         let mut config = Config::load(&path).config;
         assert_eq!(config.speech.language, "auto");
         assert!(!config.interface.start_hidden);
+        assert_eq!(config.meetings.notes_prompt, modes::MEETING_NOTES_PROMPT);
         // From now on it is what somebody chose.
         config.speech.language = "ur".into();
         config.interface.start_hidden = true;

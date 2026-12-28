@@ -72,8 +72,10 @@ pub struct Mode {
     pub apps: Vec<String>,
 }
 
+/// Written anew in the settings if it is still the one Bolo came with, see
+/// `Config::normalized`.
 pub const MEETING_NOTES_PROMPT: &str = "\
-You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.
+You write meeting notes from a transcript.
 Every line starts with who is speaking. \"Me\" is the person these notes are for.
 Write the notes in English, in Markdown, with exactly these sections:
 
@@ -84,9 +86,8 @@ Two to five sentences on what was discussed and concluded.
 One bullet per decision that was actually made. Write \"None recorded\" if there were none.
 
 ## Action items
-One checkbox per task: - [ ] task (owner, due date). The owner is whoever said they will do it \
-(\"main kar doon ga\", \"I will\") or was asked to and agreed. Leave out the owner or the date if it was \
-not said.
+One checkbox per task: - [ ] **owner**: task (due date). The owner is whoever said they will do it, \
+or was asked to and agreed. Leave out the date if it was not said.
 
 ## Open questions
 One bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.

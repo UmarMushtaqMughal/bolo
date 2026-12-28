@@ -11,15 +11,13 @@ use bolo_core::config::{Config, MeetingConfig};
 use bolo_core::hardware::Hardware;
 use bolo_core::history::{now_ms, Entry, EntryKind, TimedText};
 use bolo_core::llm::LlmClient;
-use bolo_core::{notes, Paths};
+use bolo_core::notes::{self, ME, THEM};
+use bolo_core::Paths;
 use bolo_engine::SpeakerTurn;
 use serde::Serialize;
 
 use crate::batch::{self, Batch, BatchError, Control};
 use crate::launcher::Launcher;
-
-pub const ME: &str = "Me";
-pub const THEM: &str = "Them";
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct Levels {
@@ -314,7 +312,8 @@ pub fn write_notes(
     if segments.is_empty() {
         return Err("Nothing was said, so there is nothing to summarise.".into());
     }
-    notes::write(segments, &config.notes_prompt, client, progress).map_err(|error| error.to_string())
+    let me = notes::own_name(&config.my_name);
+    notes::write(segments, &config.notes_prompt, &me, client, progress).map_err(|error| error.to_string())
 }
 
 /// When another person takes over, in milliseconds.

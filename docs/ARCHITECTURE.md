@@ -99,6 +99,9 @@ any static web server to work on it with sample data; see the first lines of
 - **Cuts at pauses.** Whisper tends to stop at a long pause and leave out what follows. Pieces end at
   long pauses, and a file's transcript is checked against the voice detector: if the model stopped
   early, the rest is transcribed again.
+- **Meetings in small steps.** Speakers are told apart first, so that a piece of speech ends where
+  another person takes over and no line has the words of two people. The notes are written from eight
+  turns at a time, in English; see [BENCHMARKS.md](BENCHMARKS.md#meeting-notes).
 - **First in line on the graphics card.** While another program keeps the card busy, Windows shares
   it out, and a dictation took up to seven times longer. So Bolo asks Windows to do the live speech
   worker's work first, and the language model's while somebody waits for a sentence. Files, meetings

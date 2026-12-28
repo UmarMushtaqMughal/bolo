@@ -25,7 +25,7 @@ const mode = (id, name, description, kind, prompt = "", more = {}) => ({
 });
 
 const config = {
-  version: 2,
+  version: 3,
   hotkeys: { dictate: "RightCtrl", behavior: "hold", next_mode: "Ctrl+Shift+M", paste_last: "" },
   audio: { microphone: null, max_seconds: 600, auto_stop_silence_ms: 0, sounds: true },
   speech: {
@@ -53,7 +53,7 @@ const config = {
   network: { allow_lan: false },
   output: { method: "paste", restore_clipboard: true, restore_delay_ms: 350, trailing_space: true, apps: [] },
   history: { enabled: true, keep_days: 0, keep_audio: false },
-  meetings: { capture_system_audio: true, detect_speakers: false, summarize: true, notes_prompt: "", keep_audio: true },
+  meetings: { capture_system_audio: true, detect_speakers: false, summarize: true, my_name: "", notes_prompt: "", keep_audio: true },
   interface: {
     theme: options.get("theme") ?? "system",
     overlay: options.get("edge") ?? "top",
@@ -182,7 +182,7 @@ let entries = [
     raw_text: "",
     final_text: "Theek hai, to pehle release ki baat kar lete hain. Backend is ready, sirf payment ka testing reh gaya hai.",
     notes:
-      "## Summary\nThe team agreed to release on Thursday. Payments still need a full test on staging.\n\n## Decisions\n- Release on Thursday evening\n\n## Action items\n- [ ] Test payments on staging (Bilal, Wednesday)\n- [ ] Write the release note (Ayesha)\n\n## Open questions\n- Does the support team need training first?",
+      "## Summary\nThe team agreed to release on Thursday. Payments still need a full test on staging.\n\n## Decisions\n- Release on Thursday evening\n\n## Action items\n- [ ] **Bilal**: Test payments on staging (Wednesday)\n- [ ] **Ayesha**: Write the release note\n\n## Open questions\n- Does the support team need training first?",
     duration_ms: 31 * MINUTE,
     speech_ms: 0,
     rewrite_ms: 0,
@@ -269,6 +269,7 @@ const snapshot = () => ({
   problems: [],
   out_of_reach: scene === "trouble" ? "Taskmgr" : null,
   data_folder: "D:\\Bolo\\data",
+  account_name: "Ayesha",
   recommendation: { speech_model: "roman-urdu-turbo", language_model: "qwen3.5-2b", reason: "" },
   update,
 });

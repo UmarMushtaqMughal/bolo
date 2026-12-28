@@ -393,6 +393,23 @@ impl LanguageService {
         }
     }
 
+    /// Start the model if it is not running, and wait for it. For work that has
+    /// time: if new settings or a move to the processor stop the model meanwhile,
+    /// this waits for the next one.
+    pub fn start(&self, patience: Duration) -> Result<LlmClient, LlmError> {
+        let deadline = Instant::now() + patience;
+        loop {
+            self.prepare(Vec::new());
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.client(left) {
+                Err(LlmError::Loading) if !left.is_zero() => {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// Models an Ollama server offers, for the picker in Settings.
     pub fn list_models(url: &str, network: &NetworkConfig) -> Result<Vec<String>, LlmError> {
         let reach = if network.allow_lan {
@@ -875,6 +892,35 @@ mod tests {
             service.client(Duration::from_secs(20)),
             Err(LlmError::Unreachable(_))
         ));
+    }
+
+    #[test]
+    fn work_that_has_time_waits_through_new_settings() {
+        let folder = std::env::temp_dir();
+        let service = LanguageService::new(
+            Launcher::this_program().unwrap(),
+            Paths::at(&folder),
+            Arc::new(bolo_platform::desktop()),
+            Hardware::detect(&folder, &[]),
+            |_| {},
+        );
+        // Takes the question and never answers.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut config = LlmConfig {
+            provider: LlmProvider::LlamaCpp,
+            llama_cpp_url: format!("http://{}", silent.local_addr().unwrap()),
+            ..LlmConfig::default()
+        };
+        service.configure(&config, &NetworkConfig::default(), true);
+        let settings = service.clone();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            config.llama_cpp_url = serve();
+            settings.configure(&config, &NetworkConfig::default(), true);
+        });
+        assert!(service.start(Duration::from_secs(20)).is_ok());
+        assert!(matches!(service.status(), LanguageStatus::Ready { .. }));
+        other.join().unwrap();
     }
 
     #[test]

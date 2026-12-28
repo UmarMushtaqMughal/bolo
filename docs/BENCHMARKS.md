@@ -83,8 +83,15 @@ must be written down rather than answered:
 | **Qwen3.5 2B** (default) | 12 of 12 | about 1 s while the GPU was shared, 0.2 to 0.9 s when free | 2.1 s |
 | Qwen3.5 0.8B | 9 of 12 | faster | |
 
-Known weak spots of the 2B model: the Urdu word *parson* (the day after tomorrow, or before
-yesterday), and sorting meeting notes into decisions and open questions.
+A known weak spot of the 2B model is the Urdu word *parson* (the day after tomorrow, or before
+yesterday).
+
+## Meeting notes
+
+Asked for the notes of a whole meeting at once, the 2B model gives tasks to the wrong person and
+forgets others. It does much better with eight turns at a time, translated into English first, with
+names instead of "I", and after one example. That is how Bolo asks. It still helps to read the notes
+once: a task may appear twice in other words, and what was only talked about may be called a decision.
 
 ## Memory
 

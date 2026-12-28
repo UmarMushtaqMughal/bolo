@@ -2,6 +2,14 @@
 
 The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
 
+## 0.2.2
+
+**Meeting notes you can rely on more.**
+
+- Bolo now reads a meeting a few sentences at a time, puts them into English first, and collects decisions, tasks and open questions as it goes. Before, a task could end up with the wrong person or go missing, above all when Urdu was spoken.
+- Tell Bolo your name under *Meetings*, and the notes say what you promised. Without it Bolo uses the name of your Windows account.
+- *Write again* makes new notes for a meeting from before.
+
 ## 0.2.1
 
 - Hinglish Swift, the small speech model for old computers, works. Before, it only said "unsupported language".

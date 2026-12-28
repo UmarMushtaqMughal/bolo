@@ -128,6 +128,18 @@ export function render(container, { open }) {
         toggle("Write notes afterwards", meetings.summarize, set("summarize")),
       ),
       row(
+        "Your name",
+        "So the notes can say who promised what. Like everything else, it stays on this computer.",
+        h("input", {
+          type: "text",
+          value: meetings.my_name,
+          placeholder: state.account_name ?? "Me",
+          "aria-label": "Your name in the notes",
+          maxLength: 40,
+          onChange: (event) => set("my_name")(event.target.value.trim()),
+        }),
+      ),
+      row(
         "Tell the others apart",
         speakers?.installed
           ? "Labels remote voices as Speaker 1, Speaker 2 and so on."

@@ -309,8 +309,13 @@
           "description": "Keep the recordings after they are transcribed.",
           "type": "boolean"
         },
+        "my_name": {
+          "default": "",
+          "description": "What you are called in the notes. Empty: the name of your account on this\ncomputer.",
+          "type": "string"
+        },
         "notes_prompt": {
-          "default": "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] task (owner, due date). The owner is whoever said they will do it (\"main kar doon ga\", \"I will\") or was asked to and agreed. Leave out the owner or the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
+          "default": "You write meeting notes from a transcript.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] **owner**: task (due date). The owner is whoever said they will do it, or was asked to and agreed. Leave out the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
           "type": "string"
         },
         "summarize": {
@@ -657,7 +662,8 @@
         "capture_system_audio": true,
         "detect_speakers": false,
         "keep_audio": true,
-        "notes_prompt": "You write meeting notes from a transcript. The transcript may mix Roman Urdu and English.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] task (owner, due date). The owner is whoever said they will do it (\"main kar doon ga\", \"I will\") or was asked to and agreed. Leave out the owner or the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
+        "my_name": "",
+        "notes_prompt": "You write meeting notes from a transcript.\nEvery line starts with who is speaking. \"Me\" is the person these notes are for.\nWrite the notes in English, in Markdown, with exactly these sections:\n\n## Summary\nTwo to five sentences on what was discussed and concluded.\n\n## Decisions\nOne bullet per decision that was actually made. Write \"None recorded\" if there were none.\n\n## Action items\nOne checkbox per task: - [ ] **owner**: task (due date). The owner is whoever said they will do it, or was asked to and agreed. Leave out the date if it was not said.\n\n## Open questions\nOne bullet per question that nobody could answer yet, or that was moved to later. Write \"None recorded\" if there were none.\n\nUse only what is in the transcript. Never invent names, dates, numbers or tasks.",
         "summarize": true
       }
     },
@@ -862,7 +868,7 @@
       }
     },
     "version": {
-      "default": 2,
+      "default": 3,
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
