@@ -1,5 +1,6 @@
 # Started by hand after a release. Does what users do with it: install it in both
-# ways, and let an older Bolo find it, ask, and update itself.
+# ways, let an older Bolo find it, ask, and update itself, hold the key and speak,
+# and try every model. All but the first two use the code of this branch.
 name: Release test
 
 on:
@@ -8,6 +9,9 @@ on:
       version:
         description: Version to update from. Its code is that of this branch.
         default: 0.0.1
+      only:
+        description: One of install, update, overlay and models instead of all of them.
+        default: ''
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ defaults:
 
 jobs:
   install:
+    if: contains(fromJSON('["", "install"]'), inputs.only)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -62,7 +67,8 @@ jobs:
           Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
           if (Get-AppxPackage therajpoots.Bolo) { throw 'The package is still there.' }
 
-  update:
+  build:
+    if: inputs.only != 'install'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -80,6 +86,17 @@ jobs:
         with:
           name: programs
           path: old/
+
+  update:
+    needs: build
+    if: contains(fromJSON('["", "update"]'), inputs.only)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: programs
+          path: target/release
       - name: Pack it
         env:
           SIGNING_PFX: ${{ secrets.SIGNING_PFX }}
@@ -99,19 +116,44 @@ jobs:
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key 'bolo.exe' '--remote-debugging-port=9333 --remote-allow-origins=*'
       - name: Update the files
-        run: python tests/update/test_update.py files old
+        run: python tests/desktop/test_update.py files target/release
       - name: Update the package
         if: success() || failure()
-        run: python tests/update/test_update.py msix old.msix packaging/Bolo.cer
+        run: python tests/desktop/test_update.py msix old.msix packaging/Bolo.cer
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures
+          name: pictures-update
+          path: pictures/
+
+  overlay:
+    needs: build
+    if: contains(fromJSON('["", "overlay"]'), inputs.only)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: programs
+          path: programs
+      - name: Let the test press buttons in Bolo's windows
+        run: |
+          # As above.
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'bolo.exe' '--remote-debugging-port=9333 --remote-allow-origins=*'
+          pip install --quiet pillow
+      - name: Hold the key, speak, and press Escape
+        run: python tests/desktop/test_overlay.py programs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-overlay
           path: pictures/
 
   models:
-    needs: update
-    if: always()
+    needs: build
+    if: contains(fromJSON('["", "models"]'), inputs.only)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
