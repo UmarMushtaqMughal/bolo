@@ -36,6 +36,8 @@ param(
     [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Programs\Bolo'),
     # Keep models, settings and history in a "data" folder next to the program.
     [switch]$Portable,
+    # No entry in the Start menu, through which Windows Search finds Bolo. Bolo
+    # then does not make one either.
     [switch]$NoShortcut,
     [switch]$NoStart,
     # Remove the program. Settings, history and models stay, except those of the
@@ -50,6 +52,8 @@ $release = 'https://github.com/therajpoots/bolo/releases/latest/download'
 $programFiles = 'bolo.exe', 'bolo-cli.exe', 'WebView2Loader.dll', 'LICENSE', 'LICENCES.md'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Bolo.lnk'
 $packageName = 'therajpoots.Bolo'
+# Bolo looks here for NoShortcut.
+$settings = 'HKCU:\Software\Bolo'
 # Of the certificate in packaging\Bolo.cer. No other one is ever trusted.
 $publisher = '1FE9D028BC49242F321C7616C9EB1250738D6C6D'
 
@@ -81,6 +85,7 @@ function Remove-Files {
     }
     Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Bolo -ErrorAction SilentlyContinue
+    Remove-Item $settings -Recurse -ErrorAction SilentlyContinue
 }
 
 function Get-DataFolder {
@@ -238,7 +243,6 @@ try {
         $family = (Get-AppxPackage $packageName).PackageFamilyName
         $app = "shell:AppsFolder\$family!Bolo"
         $cli = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$family\bolo-cli.exe"
-        $NoShortcut = $true
     } else {
         Install-Files
         $app = Join-Path $Folder 'bolo.exe'
@@ -260,7 +264,15 @@ if ($Suggested -or $Commercial -or $NoRewriting) {
     & $cli doctor
 }
 
-if (-not $NoShortcut) {
+# Windows gives the package its entry in the Start menu. The files get a shortcut,
+# which Bolo keeps in order whenever it starts: it adds its application ID, and
+# makes the shortcut again if it is gone.
+if ($NoShortcut -and -not $Msix) {
+    Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path $settings)) { New-Item $settings | Out-Null }
+    Set-ItemProperty $settings NoShortcut 1 -Type DWord
+} elseif (-not $Msix) {
+    Remove-ItemProperty $settings -Name NoShortcut -ErrorAction SilentlyContinue
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     $link.TargetPath = $app
     $link.WorkingDirectory = $Folder

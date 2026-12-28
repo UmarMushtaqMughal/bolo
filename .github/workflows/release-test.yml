@@ -34,6 +34,21 @@ jobs:
           $stated = & "$env:LOCALAPPDATA\Programs\Bolo\bolo-cli.exe" --version
           if ($stated -ne "bolo-cli $newest") { throw "Installed: $stated" }
           if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Bolo.lnk")) { throw 'There is no shortcut.' }
+      - name: Bolo gives its shortcut its application ID, by which Windows lists it as an app
+        run: |
+          $programs = [Environment]::GetFolderPath('Programs')
+          Start-Process "$env:LOCALAPPDATA\Programs\Bolo\bolo.exe" -ArgumentList '--hidden'
+          $folder = (New-Object -ComObject Shell.Application).NameSpace($programs)
+          $id = $null
+          foreach ($attempt in 1..60) {
+            Start-Sleep -Milliseconds 500
+            $id = $folder.ParseName('Bolo.lnk').ExtendedProperty('System.AppUserModel.ID')
+            if ($id -eq 'therajpoots.Bolo') { break }
+          }
+          Get-Process bolo -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($id -ne 'therajpoots.Bolo') { throw "The shortcut has the application ID '$id'." }
+          # Only for the log: Windows lists apps for a signed-in user, whom a runner may not have.
+          try { Get-StartApps | Where-Object Name -like 'Bolo*' | Format-Table -AutoSize } catch { "Get-StartApps: $_" }
       - name: Change to the package and take the data along
         run: |
           New-Item -ItemType Directory "$env:LOCALAPPDATA\Bolo\models" -Force | Out-Null
@@ -47,6 +62,7 @@ jobs:
           if ((Get-Content "$data\models\some.gguf") -ne 'model') { throw 'The models were not taken over.' }
           if (-not (Select-String parakeet-v3 "$data\config.json")) { throw 'The settings were not taken over.' }
           if (Test-Path "$env:LOCALAPPDATA\Programs\Bolo\bolo.exe") { throw 'The files are still there.' }
+          if (Test-Path "$([Environment]::GetFolderPath('Programs'))\Bolo.lnk") { throw 'The shortcut is still there.' }
       - name: The engines work inside the package
         run: |
           Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue

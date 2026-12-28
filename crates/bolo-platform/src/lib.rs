@@ -26,14 +26,14 @@ use serde::Serialize;
 
 #[cfg(not(windows))]
 pub use portable::{
-    has_privileged_twin, package, show_message, start_successor, wait_for_predecessor, Hotkeys,
+    has_privileged_twin, package, show_message, start_menu, start_successor, wait_for_predecessor, Hotkeys,
     PortableDesktop as NativeDesktop,
 };
 pub use shortcut::{Modifiers, Shortcut};
 #[cfg(windows)]
 pub use windows::{
-    has_privileged_twin, overlay, package, show_message, start_successor, wait_for_predecessor, Hotkeys,
-    WindowsDesktop as NativeDesktop,
+    has_privileged_twin, overlay, package, show_message, start_menu, start_successor, wait_for_predecessor,
+    Hotkeys, WindowsDesktop as NativeDesktop,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -80,6 +80,21 @@ pub struct AppInfo {
     pub is_bolo: bool,
     /// Left, top, width and height in physical pixels.
     pub bounds: (i32, i32, i32, i32),
+}
+
+/// What became of Bolo's entry in the Start menu, through which Windows Search
+/// finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartMenuEntry {
+    InOrder,
+    Made,
+    /// It was missing Bolo's application ID, or started a copy that is gone.
+    Mended,
+    /// It starts another copy of Bolo, which is still there.
+    OtherCopy(std::path::PathBuf),
+    /// The Windows package has one from Windows, the installer was told to leave
+    /// it out, or this program was just built from the source.
+    NotWanted,
 }
 
 /// How loud a microphone is set in the system.

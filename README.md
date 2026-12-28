@@ -26,9 +26,9 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/therajpoots/bolo/main/install.ps1 | iex
 ```
 
-It installs the program for your user, without administrator rights, and starts it. Bolo then asks
-which models you want. Those that suit your computer are selected already; they are downloaded once
-(about 2 GB).
+It installs the program for your user, without administrator rights, puts it into the Start menu,
+where Windows Search finds it, and starts it. Bolo then asks which models you want. Those that suit
+your computer are selected already; they are downloaded once (about 2 GB).
 
 ![Choosing the models at the first start](docs/images/setup.jpg)
 
@@ -69,6 +69,7 @@ and you decide: install it now, later, or skip that version. Your settings, hist
 | `-Suggested` | download the suggested models right away instead of asking |
 | `-Commercial` | the same, but only models that may be used for work |
 | `-FromSource` | build a copy of this repository |
+| `-NoShortcut` | no entry in the Start menu; Windows Search then does not find Bolo |
 | `-Uninstall` | remove Bolo |
 
 [macOS and Linux](#macos-and-linux) can be built from source, but are not tested on real desktops yet.

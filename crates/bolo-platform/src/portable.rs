@@ -51,6 +51,19 @@ pub mod package {
     }
 }
 
+/// The Start menu of Windows, by which its search finds Bolo.
+pub mod start_menu {
+    use std::path::Path;
+
+    use crate::StartMenuEntry;
+
+    pub fn claim_app_id() {}
+
+    pub fn keep_entry(_program: &Path) -> crate::Result<StartMenuEntry> {
+        Ok(StartMenuEntry::NotWanted)
+    }
+}
+
 /// Nothing is drawn without a page yet.
 pub mod pane {
     use std::time::Duration;

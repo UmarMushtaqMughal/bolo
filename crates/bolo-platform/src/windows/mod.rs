@@ -13,6 +13,7 @@ pub mod pane;
 mod rights;
 pub mod screen;
 mod selection;
+pub mod start_menu;
 
 use std::ffi::c_void;
 use std::path::Path;

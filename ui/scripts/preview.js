@@ -167,11 +167,11 @@ const models = [
 ];
 
 const RELEASE = {
-  version: "0.4.0",
+  version: "0.4.1",
   notes:
-    "**A quieter workspace for dictation and meetings.**\n\n- Quiet microphone? Bolo can boost your voice without changing your Windows input volume. Compare the levels under *Settings → Microphone*.\n- See both sides of a meeting as it happens. Mark a moment, find it in the transcript, and play it back. Follow up from the *Action items* tab.\n- Choose *Agent prompt* to turn a spoken request into instructions for a coding agent. It uses the language model you already have.\n- A slim *Bar* shows your voice, the mode, the time and your words. New installations start with it; if you used the orb or the mini, you keep it. Choose under *Settings → General → Design*.",
-  published: "2026-12-28T09:12:00Z",
-  page: "https://github.com/therajpoots/bolo/releases/tag/v0.4.0",
+    "- Windows Search now finds Bolo when you type its name, and it is listed under *All apps* in the Start menu. Its entry there carries Bolo's own app ID, which Windows needs to treat it as an app. Bolo keeps that entry in order whenever it starts: it makes it again if it is missing, and points it to Bolo if you moved its folder.\n- If Bolo still does not show up, sign out of Windows and back in. Windows sometimes takes new apps into its search only then.",
+  published: "2026-12-28T17:00:00Z",
+  page: "https://github.com/therajpoots/bolo/releases/tag/v0.4.1",
   bytes: 11_600_000,
 };
 let update = location.pathname.includes("update")

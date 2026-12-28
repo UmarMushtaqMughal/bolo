@@ -29,6 +29,8 @@ fn main() {
         std::process::exit(result);
     }
     bolo_platform::wait_for_predecessor();
+    // Before the first window, so that the taskbar puts them under Bolo's entry.
+    bolo_platform::start_menu::claim_app_id();
     let context = tauri::generate_context!();
     // The name comes from the single-instance plugin.
     if bolo_platform::has_privileged_twin(&format!("{}-sic", context.config().identifier)) {
@@ -63,6 +65,7 @@ fn main() {
             updates::finish(&state, is_new);
             downloads::renew_engines(&state);
             updates::watch(&state);
+            keep_start_menu_entry();
             Ok(())
         })
         .build(context);
@@ -78,6 +81,15 @@ fn main() {
         RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
         RunEvent::Exit => app.state::<Arc<AppState>>().shutdown(),
         _ => {}
+    });
+}
+
+/// Windows Search finds Bolo through it. Nobody waits for this.
+fn keep_start_menu_entry() {
+    std::thread::spawn(|| {
+        if let Ok(program) = std::env::current_exe() {
+            let _ = bolo_platform::start_menu::keep_entry(&program);
+        }
     });
 }
 

@@ -2,6 +2,11 @@
 
 The part about a version is also shown by Bolo before it installs that version, so it is written for people who use Bolo.
 
+## 0.4.1
+
+- Windows Search now finds Bolo when you type its name, and it is listed under *All apps* in the Start menu. Its entry there carries Bolo's own app ID, which Windows needs to treat it as an app. Bolo keeps that entry in order whenever it starts: it makes it again if it is missing, and points it to Bolo if you moved its folder.
+- If Bolo still does not show up, sign out of Windows and back in. Windows sometimes takes new apps into its search only then.
+
 ## 0.4.0
 
 **A quieter workspace for dictation and meetings.**
