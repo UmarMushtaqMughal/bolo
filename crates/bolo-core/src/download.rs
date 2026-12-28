@@ -1,6 +1,5 @@
-//! Downloads models and engines. This is the only code that reaches the
-//! internet, it runs only when the user asks for it, and it can only reach the
-//! hosts listed in [`crate::net`].
+//! Downloads models and engines when the user asks for them, and new versions
+//! of Bolo. Only the hosts listed in [`crate::net`] can be reached.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -84,11 +83,14 @@ pub fn engine(
     unpack(spec, &archive, &staging).map_err(|error| disk_error(&staging, error))?;
     fs::rename(&staging, &folder).map_err(|error| disk_error(&folder, error))?;
     let _ = fs::remove_file(&archive);
+    for old in spec.other_versions(paths) {
+        let _ = fs::remove_dir_all(old);
+    }
     spec.installed(paths)
         .ok_or_else(|| DownloadError::Corrupt(name.to_owned()))
 }
 
-fn fetch(
+pub(crate) fn fetch(
     url: &str,
     target: &Path,
     bytes: u64,

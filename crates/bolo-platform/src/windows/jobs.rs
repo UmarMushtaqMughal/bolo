@@ -7,6 +7,10 @@
 //! talk to Microsoft.
 
 use std::ffi::c_void;
+use std::io;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 use std::sync::OnceLock;
 
 use windows::core::PCWSTR;
@@ -14,12 +18,12 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     JobObjectNetRateControlInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOBOBJECT_NET_RATE_CONTROL_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOB_OBJECT_NET_RATE_CONTROL_ENABLE, JOB_OBJECT_NET_RATE_CONTROL_FLAGS,
-    JOB_OBJECT_NET_RATE_CONTROL_MAX_BANDWIDTH,
+    JOBOBJECT_NET_RATE_CONTROL_INFORMATION, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_NET_RATE_CONTROL_ENABLE,
+    JOB_OBJECT_NET_RATE_CONTROL_FLAGS, JOB_OBJECT_NET_RATE_CONTROL_MAX_BANDWIDTH,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    GetCurrentProcess, OpenProcess, CREATE_BREAKAWAY_FROM_JOB, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
 };
 
 /// Bytes per second a closed job may send to other computers. Not enough for a
@@ -66,6 +70,27 @@ pub fn adopt(process_id: u32) {
     }
 }
 
+/// Start a program that is not part of Bolo's jobs. Inside, the network would
+/// stay closed for it even after Bolo has ended.
+pub fn start_outside(program: &Path, arguments: &[String]) -> io::Result<()> {
+    let start = |flags: u32| {
+        Command::new(program)
+            .args(arguments)
+            .creation_flags(flags)
+            .spawn()
+            .map(|_| ())
+    };
+    // SAFETY: the handle of the job is kept for as long as this process runs.
+    unsafe {
+        let Some(job) = own_job().filter(|job| limit(*job, JOB_OBJECT_LIMIT_BREAKAWAY_OK)) else {
+            return start(0);
+        };
+        let started = start(CREATE_BREAKAWAY_FROM_JOB.0);
+        limit(job, JOB_OBJECT_LIMIT(0));
+        started
+    }
+}
+
 unsafe fn own_job() -> Option<HANDLE> {
     let raw = *OWN.get_or_init(|| {
         let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
@@ -80,18 +105,21 @@ unsafe fn own_job() -> Option<HANDLE> {
 unsafe fn helpers_job() -> Option<HANDLE> {
     let raw = *HELPERS.get_or_init(|| {
         let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast::<c_void>(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-        .ok()?;
-        Some(job.0 as isize)
+        limit(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).then_some(job.0 as isize)
     });
     raw.map(|job| HANDLE(job as *mut c_void))
+}
+
+unsafe fn limit(job: HANDLE, flags: JOB_OBJECT_LIMIT) -> bool {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = flags;
+    SetInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        (&raw const limits).cast::<c_void>(),
+        size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+    )
+    .is_ok()
 }
 
 unsafe fn limit_network(job: HANDLE, closed: bool) -> bool {

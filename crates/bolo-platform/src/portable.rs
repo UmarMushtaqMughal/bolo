@@ -19,8 +19,33 @@ fn other(error: impl std::fmt::Display) -> PlatformError {
     PlatformError::Other(error.to_string())
 }
 
-/// Only Windows restarts Bolo with other rights.
+/// Only Windows restarts Bolo, with other rights or as a newer version.
 pub fn wait_for_predecessor() {}
+
+pub fn start_successor(_arguments: &[&str]) -> Result<()> {
+    Err(other("Start Bolo again yourself."))
+}
+
+/// Only Windows has packages of this kind.
+pub mod package {
+    use std::path::{Path, PathBuf};
+
+    pub fn is_package() -> bool {
+        false
+    }
+
+    pub fn data_folder() -> Option<PathBuf> {
+        None
+    }
+
+    pub fn started_with_system() -> bool {
+        false
+    }
+
+    pub fn install(_file: &Path, _restart: Option<&str>) -> crate::Result<()> {
+        Err(super::other("This is a package for Windows."))
+    }
+}
 
 pub fn has_privileged_twin(_window_class: &str) -> bool {
     false
@@ -110,6 +135,12 @@ fn hotkey(shortcut: &Shortcut) -> Option<HotKey> {
 
 #[derive(Debug, Default)]
 pub struct PortableDesktop;
+
+const OPENER: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
 
 const COMMAND: Key = if cfg!(target_os = "macos") {
     Key::Meta
@@ -252,12 +283,11 @@ impl Desktop for PortableDesktop {
 
     fn reveal(&self, path: &std::path::Path) {
         let folder = path.parent().unwrap_or(path);
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let _ = Command::new(opener).arg(folder).spawn();
+        let _ = Command::new(OPENER).arg(folder).spawn();
+    }
+
+    fn open_page(&self, address: &str) {
+        let _ = Command::new(OPENER).arg(address).spawn();
     }
 
     fn connections(&self) -> Option<Vec<Connection>> {

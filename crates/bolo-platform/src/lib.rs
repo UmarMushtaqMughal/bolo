@@ -25,16 +25,15 @@ use serde::Serialize;
 
 #[cfg(not(windows))]
 pub use portable::{
-    has_privileged_twin, show_message, wait_for_predecessor, Hotkeys, PortableDesktop as NativeDesktop,
+    has_privileged_twin, package, show_message, start_successor, wait_for_predecessor, Hotkeys,
+    PortableDesktop as NativeDesktop,
 };
 pub use shortcut::{Modifiers, Shortcut};
 #[cfg(windows)]
 pub use windows::{
-    has_privileged_twin, show_message, wait_for_predecessor, Hotkeys, WindowsDesktop as NativeDesktop,
+    has_privileged_twin, overlay, package, show_message, start_successor, wait_for_predecessor, Hotkeys,
+    WindowsDesktop as NativeDesktop,
 };
-
-#[cfg(windows)]
-pub use windows::overlay;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlatformError {
@@ -191,10 +190,19 @@ pub trait Desktop: Send + Sync {
         false
     }
 
+    /// Whether this is a moment for a window that nobody asked for: not during a
+    /// presentation, a game or a film, and not while the screen is locked.
+    fn may_interrupt(&self) -> bool {
+        true
+    }
+
     fn set_start_with_system(&self, enabled: bool) -> Result<()>;
 
     /// Show a file in the system's file manager.
     fn reveal(&self, path: &std::path::Path);
+
+    /// Open a web page in the user's browser.
+    fn open_page(&self, address: &str);
 
     /// Every TCP socket on this computer, or `None` if the system does not say
     /// which process it belongs to.

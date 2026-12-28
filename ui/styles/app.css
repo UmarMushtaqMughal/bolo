@@ -598,6 +598,7 @@ kbd {
 }
 
 .row + .row,
+.row + div > .row,
 .row.divided {
   border-top: 1px solid var(--edge);
 }
@@ -825,18 +826,59 @@ kbd {
   display: block;
 }
 
-.option span span {
-  color: var(--ink-soft);
-  font-size: 13.5px;
+.option em {
+  margin-inline-start: 8px;
+  color: var(--teal);
+  font: 500 12.5px/1 var(--text);
 }
 
+.option span span,
+.option small {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  text-wrap: pretty;
+}
+
+.option small {
+  margin-top: 2px;
+  color: var(--ink-faint);
+  font-size: 12.5px;
+}
+
+.choices h2 {
+  margin-top: 26px;
+}
+
+.choices h2 + .quiet {
+  margin: 2px 0 12px;
+}
+
+.choices h2 + .options {
+  margin-top: 12px;
+}
+
+.choices .more {
+  margin: 12px 2px 0;
+  color: var(--ink-soft);
+}
+
+/* Always in view, however long the list above it is. */
 .setup-foot {
+  position: sticky;
+  /* The page keeps this much room below its content. */
+  bottom: -34px;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
   gap: 10px 16px;
-  margin-top: 24px;
+  margin: 26px -32px -30px;
+  padding: 16px 32px 20px;
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 14px 14px;
+  background: color-mix(in srgb, var(--solid) 94%, transparent);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .setup-foot progress {
@@ -1009,6 +1051,14 @@ kbd {
   height: 5px;
   border-radius: 50%;
   background: var(--ink-faint);
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--sheet-sunken);
+  font: 12.5px var(--mono);
+  overflow-wrap: anywhere;
 }
 
 .markdown li.task::before {

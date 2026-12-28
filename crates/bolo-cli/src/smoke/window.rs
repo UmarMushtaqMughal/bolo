@@ -188,6 +188,8 @@ impl Desktop for OnlyTestWindow {
 
     fn reveal(&self, _path: &Path) {}
 
+    fn open_page(&self, _address: &str) {}
+
     fn connections(&self) -> Option<Vec<Connection>> {
         self.0.connections()
     }

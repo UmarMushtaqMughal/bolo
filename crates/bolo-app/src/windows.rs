@@ -1,5 +1,7 @@
-//! The main window, and the orb that drops from the top of the screen.
+//! The main window, the orb that drops from the top of the screen, and the
+//! question whether to install a new version.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,17 +11,22 @@ use bolo_runtime::dictation::Stage;
 use serde::Serialize;
 use tauri::window::Color;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    AppHandle, DragDropEvent, Emitter, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::state::AppState;
+use crate::updates;
 
 const MAIN: &str = "main";
 const OVERLAY: &str = "overlay";
+const UPDATE: &str = "update";
 /// Room for the orb, its glow and two lines of text. Empty parts are invisible
 /// and let clicks through.
 const OVERLAY_SIZE: (f64, f64) = (460.0, 184.0);
+const UPDATE_SIZE: (f64, f64) = (430.0, 500.0);
+/// Between that window and the edges of the screen.
+const MARGIN: f64 = 14.0;
 /// The orb needs this long to leave; see `leave` in overlay.css.
 const LEAVE: Duration = Duration::from_millis(260);
 /// A message stays this long before the orb leaves.
@@ -41,9 +48,14 @@ msOneAuthWAM,msLazyLoadOneAuthInWebView,msLoadOneAuthInBackground,msForceOneAuth
 /// Counts what the orb is told to show, so only the latest one sends it away.
 static OVERLAY_TURN: AtomicU64 = AtomicU64::new(0);
 
+/// All windows share one browser engine, and so its data.
+fn browser_data(state: &AppState) -> PathBuf {
+    state.paths.root().join("webview")
+}
+
 pub fn create(app: &AppHandle, state: &Arc<AppState>, hidden: bool) -> tauri::Result<()> {
     let interface = state.config().interface;
-    let browser_data = state.paths.root().join("webview");
+    let browser_data = browser_data(state);
 
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Bolo")
@@ -64,10 +76,11 @@ pub fn create(app: &AppHandle, state: &Arc<AppState>, hidden: bool) -> tauri::Re
     let weak = Arc::downgrade(state);
     let window = main.clone();
     main.on_window_event(move |event| match event {
-        // Closing the window keeps the shortcut working; quit from the tray.
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = window.hide();
+            if let Some(state) = weak.upgrade() {
+                hide_main(&state);
+            }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             if let Some(placement) = placement(&window) {
@@ -148,16 +161,16 @@ pub fn apply_appearance(app: &AppHandle, interface: &InterfaceConfig) {
             .then(|| EffectsBuilder::new().effect(Effect::HudWindow).build());
         let _ = window.set_effects(effects);
     }
-    // Shown until the page has drawn itself; the same as --solid in base.css.
     #[cfg(not(target_os = "macos"))]
-    {
-        let dark = window.theme().is_ok_and(|theme| theme == tauri::Theme::Dark);
-        let plain = if dark {
-            Color(16, 32, 31, 255)
-        } else {
-            Color(230, 238, 235, 255)
-        };
-        let _ = window.set_background_color(Some(plain));
+    let _ = window.set_background_color(Some(plain_colour(&window)));
+}
+
+/// Shown until a page has drawn itself; the same as --solid in base.css.
+fn plain_colour(window: &WebviewWindow) -> Color {
+    if window.theme().is_ok_and(|theme| theme == tauri::Theme::Dark) {
+        Color(16, 32, 31, 255)
+    } else {
+        Color(230, 238, 235, 255)
     }
 }
 
@@ -166,6 +179,97 @@ pub fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+/// Closing the window leaves Bolo in the notification area, where the key keeps
+/// working. Only "Quit Bolo" ends it, and the first time Bolo says so.
+pub fn hide_main(state: &Arc<AppState>) {
+    if let Some(window) = state.app.get_webview_window(MAIN) {
+        let _ = window.hide();
+    }
+    if !state.memory().knows_the_tray {
+        state.remember(|memory| memory.knows_the_tray = true);
+        show_note(
+            state,
+            "Bolo keeps working without its window. Its icon is next to the clock: right-click it to quit.",
+            Duration::from_secs(8),
+        );
+    }
+}
+
+pub fn is_main_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN)
+        .is_some_and(|window| window.is_visible().unwrap_or(false))
+}
+
+/// Ask whether to install a new version, in the corner where Windows shows its
+/// notifications. Unless the user is waiting for it, the window leaves the
+/// keyboard to whatever is in front.
+pub fn show_update(state: &Arc<AppState>, is_awaited: bool) {
+    state.updates.is_awaited.store(is_awaited, Ordering::SeqCst);
+    if state.app.get_webview_window(UPDATE).is_some() {
+        reveal_update(state);
+        return;
+    }
+    let interface = state.config().interface;
+    let result = WebviewWindowBuilder::new(&state.app, UPDATE, WebviewUrl::App("update.html".into()))
+        .title("New version of Bolo")
+        .inner_size(UPDATE_SIZE.0, UPDATE_SIZE.1)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .shadow(true)
+        .always_on_top(true)
+        .focused(false)
+        .visible(false)
+        .theme(theme(interface.theme))
+        .data_directory(browser_data(state))
+        .additional_browser_args(BROWSER_ARGUMENTS)
+        .build();
+    let Ok(window) = result else {
+        return;
+    };
+    let _ = window.set_background_color(Some(plain_colour(&window)));
+    let weak = Arc::downgrade(state);
+    window.on_window_event(move |event| {
+        // Alt+F4 is an answer too.
+        if let (WindowEvent::CloseRequested { .. }, Some(state)) = (event, weak.upgrade()) {
+            updates::postpone(&state);
+        }
+    });
+    if let Some(monitor) = current_monitor(&window, state) {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let edge = |size: f64| ((size + MARGIN) * scale).round() as i32;
+        let _ = window.set_position(PhysicalPosition::new(
+            area.position.x + area.size.width as i32 - edge(UPDATE_SIZE.0),
+            area.position.y + area.size.height as i32 - edge(UPDATE_SIZE.1),
+        ));
+    }
+}
+
+/// The page asks for this when it has drawn itself, so that nobody sees an empty
+/// window.
+pub fn reveal_update(state: &AppState) {
+    let Some(window) = state.app.get_webview_window(UPDATE) else {
+        return;
+    };
+    if state.updates.is_awaited.load(Ordering::SeqCst) || !cfg!(windows) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    #[cfg(windows)]
+    if let Ok(handle) = window.hwnd() {
+        bolo_platform::overlay::show(handle.0);
+    }
+}
+
+pub fn close_update(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(UPDATE) {
+        let _ = window.destroy();
     }
 }
 
@@ -179,7 +283,7 @@ pub struct Placement {
     height: f64,
 }
 
-fn placement(window: &WebviewWindow) -> Option<Placement> {
+pub fn placement(window: &WebviewWindow) -> Option<Placement> {
     let position = window.inner_position().ok()?;
     let monitor = window.current_monitor().ok()??;
     let scale = window.scale_factor().ok()?;
@@ -190,10 +294,6 @@ fn placement(window: &WebviewWindow) -> Option<Placement> {
         width: f64::from(size.width) / scale,
         height: f64::from(size.height) / scale,
     })
-}
-
-pub fn main_placement(app: &AppHandle) -> Option<Placement> {
-    placement(&app.get_webview_window(MAIN)?)
 }
 
 /// Follow a dictation. Runs on the main thread, so it never delays recording.
@@ -268,22 +368,7 @@ fn hide_overlay_after(state: &AppState, delay: Duration) {
 /// The middle of the top edge, right below a laptop's camera, on the screen the
 /// user is working on. Or the middle of the bottom edge.
 fn place(overlay: &WebviewWindow, state: &AppState) {
-    let monitors = overlay.available_monitors().unwrap_or_default();
-    let centre = state.desktop.foreground_app().map(|app| {
-        let (left, top, width, height) = app.bounds;
-        (left + width / 2, top + height / 2)
-    });
-    let monitor = centre
-        .and_then(|(x, y)| {
-            monitors.iter().find(|monitor| {
-                let (origin, size) = (monitor.position(), monitor.size());
-                (origin.x..origin.x + size.width as i32).contains(&x)
-                    && (origin.y..origin.y + size.height as i32).contains(&y)
-            })
-        })
-        .cloned()
-        .or_else(|| overlay.primary_monitor().ok().flatten());
-    let (Some(monitor), Ok(size)) = (monitor, overlay.outer_size()) else {
+    let (Some(monitor), Ok(size)) = (current_monitor(overlay, state), overlay.outer_size()) else {
         return;
     };
     // Without the taskbar, wherever that is.
@@ -294,4 +379,23 @@ fn place(overlay: &WebviewWindow, state: &AppState) {
         OverlayPosition::Bottom => area.position.y + area.size.height as i32 - size.height as i32,
     };
     let _ = overlay.set_position(PhysicalPosition::new(x, y));
+}
+
+/// The screen the user is working on.
+fn current_monitor(window: &WebviewWindow, state: &AppState) -> Option<Monitor> {
+    let app = state.desktop.foreground_app();
+    let centre = app.map(|app| {
+        let (left, top, width, height) = app.bounds;
+        (left + width / 2, top + height / 2)
+    });
+    let monitors = window.available_monitors().unwrap_or_default();
+    centre
+        .and_then(|(x, y)| {
+            monitors.into_iter().find(|monitor| {
+                let (origin, size) = (monitor.position(), monitor.size());
+                (origin.x..origin.x + size.width as i32).contains(&x)
+                    && (origin.y..origin.y + size.height as i32).contains(&y)
+            })
+        })
+        .or_else(|| window.primary_monitor().ok().flatten())
 }

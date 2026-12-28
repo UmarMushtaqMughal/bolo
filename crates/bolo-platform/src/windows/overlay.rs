@@ -1,4 +1,4 @@
-//! Window styles that keep the status overlay from taking the keyboard focus.
+//! Windows that leave the keyboard to the program in front.
 
 use std::ffi::c_void;
 
@@ -20,6 +20,7 @@ pub fn prepare(window: *mut c_void) {
     }
 }
 
+/// Show a window above all others without giving it the keyboard.
 pub fn show(window: *mut c_void) {
     let window = HWND(window);
     // SAFETY: as above.

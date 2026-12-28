@@ -8,6 +8,7 @@ mod jobs;
 mod microphone;
 mod network;
 pub mod overlay;
+pub mod package;
 mod rights;
 mod selection;
 mod wallpaper;
@@ -23,7 +24,10 @@ use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ,
     RRF_RT_REG_SZ,
 };
-use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW};
+use windows::Win32::UI::Shell::{
+    ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, SHQueryUserNotificationState, ShellExecuteW,
+    QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
@@ -35,7 +39,7 @@ use crate::{
 };
 
 pub use hotkeys::Hotkeys;
-pub use rights::{has_privileged_twin, show_message, wait_for_predecessor};
+pub use rights::{has_privileged_twin, show_message, start_successor, wait_for_predecessor};
 
 #[derive(Debug, Default)]
 pub struct WindowsDesktop;
@@ -111,7 +115,11 @@ impl Desktop for WindowsDesktop {
     }
 
     fn permissions(&self) -> Vec<Permission> {
-        let microphone = microphone_access();
+        let microphone = if package::is_package() {
+            package::microphone_access()
+        } else {
+            microphone_access()
+        };
         let level = microphone::default_level();
         let silenced = level.is_some_and(|level| level.muted || level.volume < 0.02);
         vec![
@@ -119,13 +127,19 @@ impl Desktop for WindowsDesktop {
                 id: "microphone",
                 name: "Microphone access",
                 state: microphone,
-                explanation: if microphone == PermissionState::Denied {
-                    "Windows is blocking the microphone. Open Settings, then turn on \"Microphone \
-                     access\" and \"Let desktop apps access your microphone\"."
-                        .into()
-                } else {
-                    "Desktop apps may use the microphone.".into()
-                },
+                explanation: match microphone {
+                    PermissionState::Granted => "Bolo may use the microphone.",
+                    PermissionState::Unknown => "Windows asks when you dictate for the first time. Say yes.",
+                    PermissionState::Denied if package::is_package() => {
+                        "Windows is blocking the microphone. Open Settings, then turn on \"Microphone \
+                         access\", \"Let apps access your microphone\" and Bolo in the list."
+                    }
+                    PermissionState::Denied => {
+                        "Windows is blocking the microphone. Open Settings, then turn on \"Microphone \
+                         access\" and \"Let desktop apps access your microphone\"."
+                    }
+                }
+                .into(),
                 action: Some("Open settings"),
             },
             Permission {
@@ -201,7 +215,24 @@ impl Desktop for WindowsDesktop {
         jobs::close_network(closed)
     }
 
+    fn may_interrupt(&self) -> bool {
+        // SAFETY: a plain query.
+        let state = unsafe { SHQueryUserNotificationState() };
+        !state.is_ok_and(|state| {
+            [
+                QUNS_NOT_PRESENT,
+                QUNS_BUSY,
+                QUNS_RUNNING_D3D_FULL_SCREEN,
+                QUNS_PRESENTATION_MODE,
+            ]
+            .contains(&state)
+        })
+    }
+
     fn set_start_with_system(&self, enabled: bool) -> Result<()> {
+        if package::is_package() {
+            return package::set_start_with_system(enabled);
+        }
         const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
         const NAME: PCWSTR = w!("Bolo");
         let failed = |message: String| PlatformError::Other(message);
@@ -241,6 +272,13 @@ impl Desktop for WindowsDesktop {
                 }
             }
         });
+    }
+
+    fn open_page(&self, address: &str) {
+        // A browser that Bolo starts would be one of its helpers, without network.
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let explorer = Path::new(&windows).join("explorer.exe");
+        let _ = jobs::start_outside(&explorer, &[address.to_owned()]);
     }
 
     fn connections(&self) -> Option<Vec<Connection>> {
@@ -302,15 +340,14 @@ fn microphone_access() -> PermissionState {
         registry_text(HKEY_CURRENT_USER, STORE, "Value"),
         registry_text(HKEY_CURRENT_USER, &format!(r"{STORE}\NonPackaged"), "Value"),
     ];
+    // Older versions of Windows have no switch, and then nothing is blocked.
     if switches
         .iter()
         .flatten()
         .any(|value| value.eq_ignore_ascii_case("deny"))
     {
         PermissionState::Denied
-    } else if switches.iter().any(Option::is_some) {
-        PermissionState::Granted
     } else {
-        PermissionState::Unknown
+        PermissionState::Granted
     }
 }

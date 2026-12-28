@@ -2,6 +2,7 @@
 
 import { call } from "../bridge.js";
 import { clock, confirmAction, fill, h, icon, iconButton, length, toast, when } from "../dom.js";
+import { markdown } from "../markdown.js";
 
 const FORMATS = [
   ["txt", "Text"],
@@ -123,33 +124,4 @@ function notes(entry, segments, id, redraw) {
       ? markdown(entry.notes)
       : h("p", { class: "quiet" }, "No notes yet. The language model can write a summary with decisions and action items."),
   );
-}
-
-/** Just enough Markdown for the notes: headings, lists, tasks and bold. */
-export function markdown(source) {
-  const blocks = [];
-  let list = null;
-  const inline = (text) =>
-    text.split(/(\*\*[^*]+\*\*)/).map((part) => (part.startsWith("**") ? h("strong", {}, part.slice(2, -2)) : part));
-  for (const raw of source.split("\n")) {
-    const text = raw.trim();
-    const item = text.match(/^[-*] (?:\[([ xX])\] )?(.*)$/);
-    if (item) {
-      if (!list) {
-        list = h("ul", {});
-        blocks.push(list);
-      }
-      list.append(h("li", { class: item[1] === undefined ? "" : "task", dir: "auto" }, inline(item[2])));
-      continue;
-    }
-    list = null;
-    if (text.startsWith("#")) {
-      blocks.push(h("h3", {}, text.replace(/^#+\s*/, "")));
-    } else if (text.startsWith(">")) {
-      blocks.push(h("p", { class: "notice" }, inline(text.slice(1).trim())));
-    } else if (text) {
-      blocks.push(h("p", { dir: "auto" }, inline(text)));
-    }
-  }
-  return h("div", { class: "markdown" }, blocks);
 }

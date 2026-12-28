@@ -13,8 +13,9 @@ use bolo_core::catalog::{self, Component, Role};
 use bolo_core::export::{self, Format};
 use bolo_core::hardware::Hardware;
 use bolo_core::history::History;
+use bolo_core::update::{self, Packaging};
 use bolo_core::{gguf_check, prompt, rewrite, Config, Paths};
-use bolo_platform::Desktop;
+use bolo_platform::{package, Desktop};
 use bolo_runtime::batch::{Batch, Control};
 use bolo_runtime::language::LanguageService;
 use bolo_runtime::setup::{self, Item};
@@ -95,6 +96,15 @@ enum Command {
         #[arg(long)]
         audio: Option<PathBuf>,
     },
+    /// Look for a new version of Bolo, show what is new and install it.
+    Update {
+        /// Only say whether there is one.
+        #[arg(long)]
+        check: bool,
+        /// Install it without asking.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Print the JSON Schema of the settings file.
     Schema {
         /// Write it to a file instead.
@@ -108,10 +118,13 @@ fn main() {
         return;
     }
     let arguments = Arguments::parse();
-    let paths = arguments.data.clone().map_or_else(Paths::discover, Paths::at);
+    let paths = arguments
+        .data
+        .clone()
+        .map_or_else(|| Paths::discover(package::data_folder()), Paths::at);
     let downloads = matches!(
         &arguments.command,
-        Command::Setup { .. } | Command::Models { install: Some(_), .. }
+        Command::Setup { .. } | Command::Models { install: Some(_), .. } | Command::Update { .. }
     );
     if !downloads {
         let network = Config::load(&paths.config()).config.network;
@@ -140,6 +153,7 @@ fn main() {
             rewrite_text(&paths, &mode, context.as_deref(), &text.join(" "))
         }
         Command::Smoke { tests, audio } => smoke::run(&paths, &tests, audio),
+        Command::Update { check, yes } => update_bolo(&paths, check, yes),
         Command::Schema { out } => schema(out),
     };
     if let Err(error) = result {
@@ -316,6 +330,51 @@ fn models(paths: &Paths, install_id: Option<String>, remove: Option<String>, ver
     }
     if damaged > 0 {
         bail!("{damaged} file(s) are damaged. Remove and install them again.");
+    }
+    Ok(())
+}
+
+fn update_bolo(paths: &Paths, check: bool, yes: bool) -> Result<()> {
+    if !update::is_supported() {
+        bail!("There are only releases for Windows. Build the newest version from source.");
+    }
+    let is_package = package::is_package();
+    let packaging = if is_package {
+        Packaging::Msix
+    } else {
+        Packaging::Files
+    };
+    let Some(release) = update::look(packaging)? else {
+        println!("Bolo {} is the newest version.", update::current());
+        return Ok(());
+    };
+    println!(
+        "Bolo {} is available. You have {}.\n\n{}\n",
+        release.version,
+        update::current(),
+        release.notes
+    );
+    if check {
+        return Ok(());
+    }
+    if !yes {
+        print!("Install it now? [y/N] ");
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            return Ok(());
+        }
+    }
+    let file = update::fetch(&release, paths, &AtomicBool::new(false), |_| {})?;
+    if is_package {
+        println!("Windows installs it now and closes Bolo for that. Start Bolo again afterwards.");
+        package::install(&file, None)?;
+    } else {
+        let program = std::env::current_exe()?;
+        let folder = program.parent().context("Bolo does not know its own folder")?;
+        update::replace_files(&file, folder)?;
+        println!("Installed. If Bolo is running, quit it and start it again.");
     }
     Ok(())
 }

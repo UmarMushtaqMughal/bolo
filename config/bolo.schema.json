@@ -499,8 +499,8 @@
           "type": "boolean"
         },
         "language": {
-          "default": "ur",
-          "description": "`ur` handles Urdu, English and mixed speech with the Roman Urdu model.\n`auto` lets a multilingual model detect the language.",
+          "default": "auto",
+          "description": "What is spoken, such as `ur` or `en`, for models that know many languages.\n`auto` lets the model find out. Models made for one language ignore it.",
           "type": "string"
         },
         "model": {
@@ -544,6 +544,16 @@
         "dark"
       ],
       "type": "string"
+    },
+    "UpdateConfig": {
+      "properties": {
+        "automatic": {
+          "default": true,
+          "description": "Look for a new version of Bolo on GitHub once a day, download it and ask\nwhether to install it. Nothing is ever installed without asking.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "Vocabulary": {
       "properties": {
@@ -837,7 +847,7 @@
         "device": "auto",
         "go_first": true,
         "hint_vocabulary": false,
-        "language": "ur",
+        "language": "auto",
         "model": "",
         "threads": 0,
         "transcribe_during_pauses": true,
@@ -845,8 +855,14 @@
         "window_seconds": 15
       }
     },
+    "updates": {
+      "$ref": "#/$defs/UpdateConfig",
+      "default": {
+        "automatic": true
+      }
+    },
     "version": {
-      "default": 1,
+      "default": 2,
       "format": "uint32",
       "minimum": 0,
       "type": "integer"

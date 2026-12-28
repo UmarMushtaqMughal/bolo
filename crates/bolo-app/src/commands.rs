@@ -21,13 +21,14 @@ use bolo_runtime::meeting::Recording;
 use bolo_runtime::setup::{self, Item};
 use bolo_runtime::speech::SpeechStatus;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::meetings::{self, MeetingStatus};
-use crate::state::{lock, AppState};
+use crate::state::{lock, AppState, Errand};
+use crate::updates::{self, Answer as UpdateAnswer, UpdateStatus};
 use crate::windows::Placement;
-use crate::{glass, windows};
+use crate::{downloads, glass, windows};
 
 type App<'a> = State<'a, Arc<AppState>>;
 type Answer<T> = Result<T, String>;
@@ -67,7 +68,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         unfinished_meetings,
         rewrite_notes,
         models,
-        install_model,
+        install_models,
         cancel_install,
         remove_model,
         microphones,
@@ -76,6 +77,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         restart_as_administrator,
         ollama_models,
         network_report,
+        update_status,
+        look_for_update,
+        show_update,
+        reveal_update,
+        answer_update,
+        open_release,
         backdrop,
         window_action,
     ]
@@ -96,13 +103,17 @@ struct Snapshot {
     out_of_reach: Option<String>,
     data_folder: String,
     recommendation: Recommendation,
+    update: UpdateStatus,
 }
 
 #[derive(Serialize)]
 struct ModelView {
     #[serde(flatten)]
     spec: &'static ModelSpec,
+    /// With everything it needs.
     installed: bool,
+    /// Bytes to download before it can be used.
+    missing: u64,
     recommended: bool,
 }
 
@@ -110,10 +121,15 @@ fn model_views(state: &AppState) -> Vec<ModelView> {
     let recommendation = state.hardware().recommend();
     catalog::MODELS
         .iter()
-        .map(|spec| ModelView {
-            installed: spec.is_installed(&state.paths),
-            recommended: [recommendation.speech_model, recommendation.language_model].contains(&spec.id),
-            spec,
+        .map(|spec| {
+            let missing = setup::with_requirements(Item::Model(spec))
+                .map_or(0, |items| setup::missing_bytes(&items, &state.paths));
+            ModelView {
+                installed: missing == 0 && spec.is_installed(&state.paths),
+                missing,
+                recommended: [recommendation.speech_model, recommendation.language_model].contains(&spec.id),
+                spec,
+            }
         })
         .collect()
 }
@@ -135,6 +151,7 @@ fn snapshot(state: App) -> Snapshot {
         problems: state.problems(),
         out_of_reach: state.out_of_reach(),
         data_folder: state.paths.root().display().to_string(),
+        update: updates::status(&state),
     }
 }
 
@@ -373,55 +390,10 @@ fn models(state: App) -> Vec<ModelView> {
     model_views(&state)
 }
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum InstallEvent {
-    Progress {
-        /// What the user asked for. `progress.id` can be something it needs.
-        wanted: String,
-        #[serde(flatten)]
-        progress: setup::InstallProgress,
-    },
-    Done {
-        id: String,
-    },
-    Failed {
-        id: String,
-        message: String,
-    },
-}
-
+/// Speech first, so that it can be used while the rest is still on its way.
 #[tauri::command(async)]
-fn install_model(state: App, id: String) -> Answer<()> {
-    let item = Item::find(&id).ok_or("There is no such model for this computer.")?;
-    let items = setup::with_requirements(item).map_err(sentence)?;
-    if state.installing.swap(true, Ordering::SeqCst) {
-        return Err("Another download is still running.".into());
-    }
-    state.cancel_install.store(false, Ordering::SeqCst);
-    let state = Arc::clone(&state);
-    std::thread::spawn(move || {
-        state.guard_network();
-        let result = setup::install(&items, &state.paths, &state.cancel_install, |progress| {
-            let wanted = id.clone();
-            let _ = state
-                .app
-                .emit("install", InstallEvent::Progress { wanted, progress });
-        });
-        state.installing.store(false, Ordering::SeqCst);
-        state.guard_network();
-        let event = match result {
-            Ok(()) => InstallEvent::Done { id },
-            Err(problem) => InstallEvent::Failed {
-                id,
-                message: problem.to_string(),
-            },
-        };
-        let _ = state.app.emit("install", event);
-        // A new engine shows the GPUs, and a new model can be used at once.
-        state.load_in_background();
-    });
-    Ok(())
+fn install_models(state: App, ids: Vec<String>) -> Answer<()> {
+    downloads::start(&state, ids)
 }
 
 #[tauri::command]
@@ -486,9 +458,10 @@ struct NetworkReport {
     enforced: bool,
     processes: usize,
     local: usize,
-    /// Connections that leave this computer. Only a download may cause any.
+    /// Connections that leave this computer.
     outside: Vec<String>,
-    downloading: bool,
+    /// What they are for. Empty as long as the network is closed.
+    errands: Vec<Errand>,
 }
 
 /// Bolo's own connections right now, including its helper processes.
@@ -516,7 +489,40 @@ fn network_report(state: App) -> NetworkReport {
         processes: processes.len(),
         local: ours.len() - outside.len(),
         outside,
-        downloading: state.installing.load(Ordering::Relaxed),
+        errands: state.errands(),
+    }
+}
+
+#[tauri::command(async)]
+fn update_status(state: App) -> UpdateStatus {
+    updates::status(&state)
+}
+
+#[tauri::command]
+fn look_for_update(state: App) {
+    updates::look_now(&state);
+}
+
+#[tauri::command(async)]
+fn show_update(state: App) {
+    windows::show_update(&state, true);
+}
+
+#[tauri::command(async)]
+fn reveal_update(state: App) {
+    windows::reveal_update(&state);
+}
+
+#[tauri::command(async)]
+fn answer_update(state: App, answer: UpdateAnswer) -> Answer<()> {
+    updates::answer(&state, answer)
+}
+
+/// The page of the new version on GitHub, in the user's browser.
+#[tauri::command(async)]
+fn open_release(state: App) {
+    if let Some(page) = updates::page(&state) {
+        state.desktop.open_page(&page);
     }
 }
 
@@ -528,26 +534,26 @@ struct Backdrop {
     placement: Option<Placement>,
 }
 
-/// What shines through the glass of the main window.
+/// What shines through the glass of the window that asks.
 #[tauri::command(async)]
-fn backdrop(state: App, dark: bool) -> Backdrop {
+fn backdrop(state: App, window: WebviewWindow, dark: bool) -> Backdrop {
     Backdrop {
         native: cfg!(target_os = "macos"),
         picture: glass::backdrop(state.desktop.as_ref(), dark),
-        placement: windows::main_placement(&state.app),
+        placement: windows::placement(&window),
     }
 }
 
 #[tauri::command]
-fn window_action(app: AppHandle, action: String) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
+fn window_action(app: AppHandle, state: App, window: WebviewWindow, action: String) {
     let _ = match action.as_str() {
         "minimize" => window.minimize(),
         "maximize" if window.is_maximized().unwrap_or(false) => window.unmaximize(),
         "maximize" => window.maximize(),
-        "hide" => window.hide(),
+        "hide" => {
+            windows::hide_main(&state);
+            Ok(())
+        }
         "quit" => {
             app.exit(0);
             Ok(())

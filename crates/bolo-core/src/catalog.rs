@@ -36,6 +36,8 @@ pub struct ModelSpec {
     pub languages: &'static str,
     /// Language code this model must be given, when it was tuned for one.
     pub language: Option<&'static str>,
+    /// It knows many languages and can be told which one is spoken.
+    pub takes_language: bool,
     pub license: &'static str,
     pub license_url: &'static str,
     pub commercial_use: bool,
@@ -103,6 +105,21 @@ impl EngineSpec {
         paths.engines().join(format!("{name}-{}", self.version))
     }
 
+    /// Folders with other versions of this engine.
+    pub fn other_versions(&self, paths: &Paths) -> Vec<PathBuf> {
+        let own = self.folder(paths);
+        let name = own.file_name().unwrap_or_default().to_string_lossy();
+        let family = name.trim_end_matches(self.version);
+        std::fs::read_dir(paths.engines())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(family))
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && *path != own)
+            .collect()
+    }
+
     /// The file whose presence shows the engine is complete.
     fn probe(&self) -> &'static str {
         match self.component {
@@ -167,6 +184,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Trained on Pakistani Urdu mixed with English. Writes Roman Urdu directly and handles plain English too.",
         languages: "Roman Urdu, English, mixed",
         language: Some("ur"),
+        takes_language: false,
         license: "Personal and non-commercial use",
         license_url: "https://huggingface.co/akhtargharsheen/roman-urdu-asr-whisper-turbo/blob/main/USE_POLICY.md",
         commercial_use: false,
@@ -184,6 +202,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "The same model at a lower precision for computers with little memory.",
         languages: "Roman Urdu, English, mixed",
         language: Some("ur"),
+        takes_language: false,
         license: "Personal and non-commercial use",
         license_url: "https://huggingface.co/akhtargharsheen/roman-urdu-asr-whisper-turbo/blob/main/USE_POLICY.md",
         commercial_use: false,
@@ -201,6 +220,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "The same model with less compression.",
         languages: "Roman Urdu, English, mixed",
         language: Some("ur"),
+        takes_language: false,
         license: "Personal and non-commercial use",
         license_url: "https://huggingface.co/akhtargharsheen/roman-urdu-asr-whisper-turbo/blob/main/USE_POLICY.md",
         commercial_use: false,
@@ -218,6 +238,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Roman output with punctuation, trained on Hindi. The choice for commercial work; it misses some Urdu words.",
         languages: "Roman Hindi/Urdu, English, mixed",
         language: Some("hi"),
+        takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",
         commercial_use: true,
@@ -235,6 +256,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "OpenAI's general model for 100 languages. Writes Urdu in Urdu script.",
         languages: "100 languages",
         language: None,
+        takes_language: true,
         license: "MIT",
         license_url: "https://opensource.org/license/mit",
         commercial_use: true,
@@ -252,6 +274,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "NVIDIA's fast model for English and other European languages. No Urdu.",
         languages: "English and 24 European languages",
         language: None,
+        takes_language: false,
         license: "CC BY 4.0",
         license_url: "https://creativecommons.org/licenses/by/4.0/",
         commercial_use: true,
@@ -269,6 +292,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "A tiny Roman Hindi/Urdu model for old computers. Quick, but makes more mistakes.",
         languages: "Roman Hindi/Urdu, English",
         language: Some("hi"),
+        takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",
         commercial_use: true,
@@ -286,6 +310,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Finds where speech starts and stops. Required.",
         languages: "",
         language: None,
+        takes_language: false,
         license: "MIT",
         license_url: "https://opensource.org/license/mit",
         commercial_use: true,
@@ -303,6 +328,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Tells the people in a meeting apart. Optional.",
         languages: "",
         language: None,
+        takes_language: false,
         license: "OpenMDW 1.1",
         license_url: "https://openmdw.ai/license/1-1/",
         commercial_use: true,
@@ -320,6 +346,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Fixes punctuation, casing and slips, and rewrites for email or chat. Light and reliable.",
         languages: "",
         language: None,
+        takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",
         commercial_use: true,
@@ -337,6 +364,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "For computers with little memory. Good punctuation, but more of its rewrites are rejected.",
         languages: "",
         language: None,
+        takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",
         commercial_use: true,
@@ -354,6 +382,7 @@ pub const MODELS: &[ModelSpec] = &[
         summary: "Better at translation and meeting notes. Needs a GPU with 6 GB or some patience.",
         languages: "",
         language: None,
+        takes_language: false,
         license: "Apache 2.0",
         license_url: "https://www.apache.org/licenses/LICENSE-2.0",
         commercial_use: true,

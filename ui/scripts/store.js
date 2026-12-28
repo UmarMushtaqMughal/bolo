@@ -126,12 +126,19 @@ export function listen() {
     if (event.state === "progress") {
       state.install = event;
     } else {
-      state.install = null;
+      // After one of several models, the next one is on its way already.
+      if (event.state !== "installed") {
+        state.install = null;
+      }
       if (event.state === "failed" && event.message !== "cancelled") {
         toast(event.message, "problem");
       }
       refreshModels();
     }
     changed("install");
+  });
+  on("update", (update) => {
+    state.update = update;
+    changed("update");
   });
 }

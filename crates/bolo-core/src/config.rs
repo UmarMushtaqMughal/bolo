@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::modes::{self, Mode};
 use crate::vocabulary::Vocabulary;
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -29,6 +29,7 @@ pub struct Config {
     pub history: HistoryConfig,
     pub meetings: MeetingConfig,
     pub interface: InterfaceConfig,
+    pub updates: UpdateConfig,
     /// Id of the mode used for the next dictation.
     pub active_mode: String,
     pub modes: Vec<Mode>,
@@ -48,6 +49,7 @@ impl Default for Config {
             history: HistoryConfig::default(),
             meetings: MeetingConfig::default(),
             interface: InterfaceConfig::default(),
+            updates: UpdateConfig::default(),
             active_mode: modes::CLEAN.into(),
             modes: modes::built_in(),
             vocabulary: Vocabulary::default(),
@@ -132,8 +134,8 @@ pub enum ComputeDevice {
 pub struct SpeechConfig {
     /// Catalog id of the speech model, or empty to use the recommended one.
     pub model: String,
-    /// `ur` handles Urdu, English and mixed speech with the Roman Urdu model.
-    /// `auto` lets a multilingual model detect the language.
+    /// What is spoken, such as `ur` or `en`, for models that know many languages.
+    /// `auto` lets the model find out. Models made for one language ignore it.
     pub language: String,
     pub device: ComputeDevice,
     /// Dictation goes before other programs on a graphics card, which makes it
@@ -157,7 +159,7 @@ impl Default for SpeechConfig {
     fn default() -> Self {
         Self {
             model: String::new(),
-            language: "ur".into(),
+            language: "auto".into(),
             device: ComputeDevice::Auto,
             go_first: true,
             threads: 0,
@@ -376,6 +378,20 @@ impl Default for InterfaceConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct UpdateConfig {
+    /// Look for a new version of Bolo on GitHub once a day, download it and ask
+    /// whether to install it. Nothing is ever installed without asking.
+    pub automatic: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
+}
+
 /// A config that could not be read is set aside, never overwritten.
 #[derive(Debug)]
 pub struct LoadedConfig {
@@ -436,6 +452,13 @@ impl Config {
 
     /// Bring hand-edited values into range and make sure a mode is selectable.
     pub fn normalized(mut self) -> Self {
+        if self.version < 2 {
+            // Both were written by version 1 without anybody choosing them.
+            if self.speech.language == "ur" {
+                self.speech.language = "auto".into();
+            }
+            self.interface.start_hidden = false;
+        }
         self.version = CONFIG_VERSION;
         self.speech.window_seconds = self.speech.window_seconds.clamp(10, 30);
         self.audio.max_seconds = self.audio.max_seconds.clamp(5, 3_600);
@@ -543,7 +566,26 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_the_computer_by_default() {
+    fn what_version_1_wrote_by_itself_is_corrected() {
+        let path = temporary("version-1");
+        fs::write(
+            &path,
+            r#"{"version": 1, "speech": {"language": "ur"}, "interface": {"start_hidden": true}}"#,
+        )
+        .unwrap();
+        let mut config = Config::load(&path).config;
+        assert_eq!(config.speech.language, "auto");
+        assert!(!config.interface.start_hidden);
+        // From now on it is what somebody chose.
+        config.speech.language = "ur".into();
+        config.interface.start_hidden = true;
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).config, config);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn nothing_that_is_said_leaves_the_computer_by_default() {
         let config = Config::default();
         assert!(!config.network.allow_lan);
         assert!(config.llm.ollama_url.contains("127.0.0.1"));

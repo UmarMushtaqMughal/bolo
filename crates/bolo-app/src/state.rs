@@ -8,16 +8,19 @@ use std::time::Duration;
 use bolo_core::catalog::{self, Component};
 use bolo_core::hardware::{self, Hardware};
 use bolo_core::history::History;
+use bolo_core::memory::Memory;
 use bolo_core::net::{self, Reach};
 use bolo_core::{Config, Paths};
-use bolo_platform::{Action, Desktop, Hotkeys, Shortcut};
+use bolo_platform::{package, Action, Desktop, Hotkeys, Shortcut};
 use bolo_runtime::dictation::{Dictation, Services, Stage, Update};
-use bolo_runtime::files::FileQueue;
+use bolo_runtime::files::{FileQueue, JobState};
 use bolo_runtime::language::LanguageService;
 use bolo_runtime::Launcher;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::meetings::Meetings;
+use crate::updates::Updates;
 use crate::{tray, windows};
 
 type Failure = Box<dyn std::error::Error>;
@@ -31,7 +34,9 @@ pub struct AppState {
     pub language: LanguageService,
     pub files: FileQueue,
     pub meetings: Meetings,
+    pub updates: Updates,
     config: Arc<RwLock<Config>>,
+    memory: Mutex<Memory>,
     hardware: Mutex<Hardware>,
     dictation: OnceLock<Dictation>,
     hotkeys: Mutex<Option<Hotkeys>>,
@@ -40,11 +45,41 @@ pub struct AppState {
     shortcut_problem: Mutex<Option<String>>,
     /// A program that ran as administrator, where Bolo cannot hear the key.
     out_of_reach: Mutex<Option<String>>,
+    /// From the key until the text is in place.
+    dictating: AtomicBool,
     /// Set to stop the download that is running.
-    pub cancel_install: Arc<AtomicBool>,
+    pub cancel_install: AtomicBool,
     pub installing: AtomicBool,
+    errands: Mutex<Vec<Errand>>,
     /// Whether the system itself keeps Bolo off the network right now.
     pub network_closed: AtomicBool,
+}
+
+/// What Bolo needs the internet for. At any other time its network is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Errand {
+    /// Models and engines the user asked for.
+    Models,
+    /// A look for a new version, and its download.
+    Update,
+}
+
+/// The network stays open for its errand until this is dropped.
+#[must_use]
+pub struct OpenNetwork {
+    state: Arc<AppState>,
+    errand: Errand,
+}
+
+impl Drop for OpenNetwork {
+    fn drop(&mut self) {
+        let mut errands = lock(&self.state.errands);
+        if let Some(index) = errands.iter().position(|errand| *errand == self.errand) {
+            errands.remove(index);
+        }
+        self.state.set_network(&errands);
+    }
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -53,7 +88,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl AppState {
     pub fn start(app: &AppHandle) -> Result<Arc<Self>, Failure> {
-        let paths = Paths::discover();
+        let paths = Paths::discover(package::data_folder());
         std::fs::create_dir_all(paths.root())?;
         let loaded = Config::load(&paths.config());
         let launcher = Launcher::this_program()?;
@@ -100,6 +135,7 @@ impl AppState {
         };
         let state = Arc::new(Self {
             app: app.clone(),
+            memory: Mutex::new(Memory::load(&paths)),
             paths,
             desktop,
             launcher,
@@ -107,6 +143,7 @@ impl AppState {
             language,
             files,
             meetings: Meetings::default(),
+            updates: Updates::default(),
             config,
             hardware: Mutex::new(hardware),
             dictation: OnceLock::new(),
@@ -114,8 +151,10 @@ impl AppState {
             config_problem: Mutex::new(problem),
             shortcut_problem: Mutex::new(None),
             out_of_reach: Mutex::new(None),
-            cancel_install: Arc::default(),
+            dictating: AtomicBool::new(false),
+            cancel_install: AtomicBool::new(false),
             installing: AtomicBool::new(false),
+            errands: Mutex::default(),
             network_closed: AtomicBool::new(false),
         });
         // Before anything else is started, so that everything inherits it.
@@ -164,6 +203,39 @@ impl AppState {
         lock(&self.hardware).clone()
     }
 
+    pub fn memory(&self) -> Memory {
+        lock(&self.memory).clone()
+    }
+
+    pub fn remember(&self, change: impl FnOnce(&mut Memory)) {
+        let mut memory = lock(&self.memory);
+        change(&mut memory);
+        memory.save(&self.paths);
+    }
+
+    /// Work that would be lost if Bolo ended now, as a sentence for the user.
+    pub fn unfinished_work(&self) -> Option<&'static str> {
+        let meeting = self.meetings.status();
+        let has_files = || {
+            let jobs = self.files.jobs();
+            jobs.iter()
+                .any(|job| matches!(job.state, JobState::Waiting | JobState::Running))
+        };
+        if self.dictating.load(Ordering::SeqCst) {
+            Some("Finish your dictation first.")
+        } else if meeting.is_recording() {
+            Some("A meeting is being recorded. Stop the recording first.")
+        } else if meeting.is_working() {
+            Some("Bolo is still working on a meeting. Try again when the notes are there.")
+        } else if has_files() {
+            Some("Bolo is still transcribing files. Try again when they are done.")
+        } else if self.installing.load(Ordering::SeqCst) {
+            Some("Bolo is still downloading a model. Try again when it is there.")
+        } else {
+            None
+        }
+    }
+
     /// Runs on the dictation thread, so nothing here may wait for a window.
     fn on_dictation(self: &Arc<Self>, update: &Update) {
         let _ = self.app.emit("dictation", update);
@@ -172,6 +244,8 @@ impl AppState {
             let busy = matches!(stage, Stage::Starting | Stage::Recording | Stage::Transcribing);
             self.files.set_paused(busy);
             self.meetings.set_paused(busy);
+            self.dictating
+                .store(busy || *stage == Stage::Rewriting, Ordering::SeqCst);
             let (state, stage, has_message) = (Arc::clone(self), *stage, !message.is_empty());
             let _ = self.app.run_on_main_thread(move || {
                 windows::update_overlay(&state, stage, has_message);
@@ -180,11 +254,32 @@ impl AppState {
         }
     }
 
-    /// Close the network for all of Bolo. It opens only while the user downloads
-    /// a model, or after allowing the local network, and then only for this
-    /// process: the helpers stay locked in.
+    /// Close the network for all of Bolo. It opens only for an [`Errand`], or
+    /// after allowing the local network, and then only for this process: the
+    /// helpers stay locked in.
     pub fn guard_network(&self) {
-        let open = self.installing.load(Ordering::SeqCst) || self.config().network.allow_lan;
+        self.set_network(&lock(&self.errands));
+    }
+
+    /// Let this process reach the internet until the answer is dropped.
+    pub fn open_network(self: &Arc<Self>, errand: Errand) -> OpenNetwork {
+        let mut errands = lock(&self.errands);
+        errands.push(errand);
+        self.set_network(&errands);
+        OpenNetwork {
+            state: Arc::clone(self),
+            errand,
+        }
+    }
+
+    pub fn errands(&self) -> Vec<Errand> {
+        lock(&self.errands).clone()
+    }
+
+    /// `errands` is what the lock guards, so that two threads cannot leave the
+    /// network open by overtaking each other.
+    fn set_network(&self, errands: &[Errand]) {
+        let open = !errands.is_empty() || self.config().network.allow_lan;
         if open {
             self.adopt_helpers();
         }
@@ -267,7 +362,7 @@ impl AppState {
             windows::apply_appearance(&self.app, &config.interface);
         }
         self.dictation().settings_changed(self.hardware());
-        tray::refresh(&self.app, &config);
+        tray::refresh(self);
         Ok(config)
     }
 
@@ -295,7 +390,7 @@ impl AppState {
     }
 
     /// Show a few words below the orb.
-    fn note(self: &Arc<Self>, text: String, duration: Duration) {
+    pub fn note(self: &Arc<Self>, text: String, duration: Duration) {
         let state = Arc::clone(self);
         let _ = self
             .app
@@ -398,6 +493,7 @@ impl AppState {
 
     pub fn shutdown(&self) {
         self.cancel_install.store(true, Ordering::Relaxed);
+        self.updates.shutdown();
         lock(&self.hotkeys).take();
         self.meetings.shutdown();
         self.files.shutdown();

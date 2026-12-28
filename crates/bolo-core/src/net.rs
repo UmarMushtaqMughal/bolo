@@ -23,7 +23,8 @@ pub enum Reach {
     Loopback,
     /// Private address ranges as well, once the user has allowed it.
     LocalNetwork,
-    /// The model and engine hosts, only while a download the user started runs.
+    /// The hosts of models, engines and new versions, only while something is
+    /// being fetched.
     Downloads,
 }
 
@@ -33,6 +34,7 @@ const DOWNLOAD_HOSTS: &[&str] = &[
     ".huggingface.co",
     ".hf.co",
     "github.com",
+    "api.github.com",
     ".githubusercontent.com",
 ];
 
@@ -58,8 +60,8 @@ impl fmt::Display for Blocked {
             ),
             Reach::Downloads => write!(
                 formatter,
-                "Blocked a download from {host}. Models come from huggingface.co and engines from \
-                 github.com only."
+                "Blocked a download from {host}. Models come from huggingface.co, engines and new \
+                 versions from github.com only."
             ),
         }
     }
@@ -264,6 +266,7 @@ mod tests {
             "huggingface.co.evil.example",
             "evilhuggingface.co",
             "raw.githubusercontent.com.evil.example",
+            "notapi.github.com",
         ] {
             assert!(Reach::Downloads.check_host(host).is_err(), "{host}");
         }
@@ -271,6 +274,7 @@ mod tests {
             "huggingface.co",
             "cdn-lfs.hf.co",
             "release-assets.githubusercontent.com",
+            "api.github.com",
         ] {
             assert!(Reach::Downloads.check_host(host).is_ok(), "{host}");
         }

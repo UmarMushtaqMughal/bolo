@@ -24,6 +24,16 @@ pub struct MeetingStatus {
     work: Work,
 }
 
+impl MeetingStatus {
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    pub fn is_working(&self) -> bool {
+        matches!(self.work, Work::Working { .. })
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct Live {
     /// For example that only the microphone could be recorded.

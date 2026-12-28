@@ -68,9 +68,9 @@ export function render(container) {
             type: "button",
             class: "button",
             disabled: Boolean(install),
-            onClick: () => call("install_model", { id: model.id }).catch((problem) => toast(String(problem), "problem")),
+            onClick: () => call("install_models", { ids: [model.id] }).catch((problem) => toast(String(problem), "problem")),
           },
-          `Download ${megabytes(model.bytes)}`,
+          `Download ${megabytes(model.missing)}`,
         ),
       );
     }
@@ -122,7 +122,7 @@ export function render(container) {
       h(
         "p",
         { class: "quiet foot" },
-        "Models come from Hugging Face and are checked against their published checksums. Downloading is the only time Bolo uses the internet.",
+        "Models come from Hugging Face and are checked against their published checksums. Bolo uses the internet only for them and to look for new versions of itself.",
       ),
     );
   }

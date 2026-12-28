@@ -1,5 +1,6 @@
 import { call } from "../bridge.js";
-import { confirmAction, fill, h, row, segmented, toast, toggle } from "../dom.js";
+import { confirmAction, fill, h, megabytes, row, segmented, toast, toggle, when } from "../dom.js";
+import { LANGUAGES } from "../languages.js";
 import { shortcutButton } from "../shortcut.js";
 import { restartAsAdministrator, saveConfig, state, watch } from "../store.js";
 
@@ -7,6 +8,7 @@ export function render(container) {
   let timer;
   const permissions = h("section", { class: "sheet rows" });
   const network = h("p", { class: "quiet" });
+  const version = h("div", {});
 
   const set = (path) => (value) => {
     const names = path.split(".");
@@ -80,6 +82,12 @@ export function render(container) {
       h(
         "section",
         { class: "sheet rows" },
+        takesLanguage() &&
+          row(
+            "Language you speak",
+            "Naming it is more reliable than letting the model find out.",
+            select("Language you speak", LANGUAGES, config.speech.language, quietly("speech.language")),
+          ),
         row(
           "Speed or accuracy",
           config.speech.window_seconds >= 30
@@ -246,23 +254,87 @@ export function render(container) {
           ),
         ),
         row("Show words while speaking", null, toggle("Show words while speaking", config.interface.live_preview, quietly("interface.live_preview"))),
+      ),
+
+      h("h2", { class: "group" }, "Starting and closing"),
+      h(
+        "section",
+        { class: "sheet rows" },
         row(
           "Start with Windows",
-          null,
-          toggle("Start with Windows", config.interface.start_with_system, (value) =>
-            saveConfig((next) => {
-              next.interface.start_with_system = value;
-              next.interface.start_hidden = value || next.interface.start_hidden;
-            }).catch(draw),
-          ),
+          "Bolo then waits next to the clock, without a window.",
+          toggle("Start with Windows", config.interface.start_with_system, quietly("interface.start_with_system")),
         ),
+        row(
+          "Open this window at the start",
+          "When you start Bolo yourself. The key works without the window too.",
+          toggle("Open this window at the start", !config.interface.start_hidden, (value) => quietly("interface.start_hidden")(!value)),
+        ),
+        row(
+          "Closing this window",
+          "Bolo keeps working next to the clock. To end it, right-click its icon there and choose Quit Bolo.",
+          h("button", { type: "button", class: "button", onClick: () => call("window_action", { action: "quit" }) }, "Quit Bolo"),
+        ),
+      ),
+
+      h("h2", { class: "group" }, "Updates"),
+      h(
+        "section",
+        { class: "sheet rows" },
+        state.update.supported &&
+          row(
+            "Look for new versions",
+            "Once a day Bolo asks GitHub, gets a new version ready and shows you what is new. Nothing is installed unless you say so.",
+            toggle("Look for new versions", config.updates.automatic, quietly("updates.automatic")),
+          ),
+        version,
       ),
 
       h(
         "p",
         { class: "quiet foot" },
-        `Bolo ${state.version}. `,
         h("button", { type: "button", class: "link", onClick: () => call("open_data_folder") }, "Open the data folder"),
+      ),
+    );
+    drawVersion();
+  }
+
+  /** The speech model in use can be told which of many languages is spoken. */
+  function takesLanguage() {
+    const { model } = state.config.speech;
+    const spec = state.models.find((candidate) => (model ? candidate.id === model : candidate.name === state.speech.model));
+    // Nothing is known about a model file of the user's own.
+    return spec ? spec.takes_language : Boolean(model);
+  }
+
+  function drawVersion() {
+    const { state: step, release, looked_ms: looked, share, message, supported } = state.update;
+    const busy = ["looking", "fetching", "installing"].includes(step);
+    const text = {
+      idle: looked > 0 ? `Last looked: ${when(looked)}.` : "Bolo has not looked for a newer one yet.",
+      looking: "Asking GitHub…",
+      newest: `This is the newest version. Last looked: ${when(looked)}.`,
+      fetching: release && `Downloading version ${release.version}, ${Math.round((share ?? 0) * 100)}\u00a0% of ${megabytes(release.bytes)}.`,
+      ready: release && `Version ${release.version} is ready to be installed.`,
+      installing: "Installing. Bolo closes and comes back by itself.",
+      failed: message,
+    }[step];
+    fill(
+      version,
+      row(
+        `Bolo ${state.version}`,
+        supported ? text : "New versions are on github.com/therajpoots/bolo.",
+        supported &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "button",
+              disabled: busy,
+              onClick: () => call(step === "ready" ? "show_update" : "look_for_update"),
+            },
+            step === "ready" ? "See what is new" : "Look now",
+          ),
       ),
     );
   }
@@ -400,8 +472,9 @@ export function render(container) {
     const outside = [...new Set(report.outside)].join(", ");
     if (!report.known) {
       network.textContent = "This system does not tell which program owns a connection.";
-    } else if (report.downloading) {
-      network.textContent = `Downloading what you asked for${outside && ` from ${outside}`}.`;
+    } else if (report.errands.length > 0) {
+      const reasons = { models: "downloading what you asked for", update: "looking for a new version on GitHub" };
+      network.textContent = `Open for ${report.errands.map((errand) => reasons[errand]).join(" and ")}${outside && `: ${outside}`}.`;
     } else if (!outside) {
       network.textContent = `None leave this computer${report.enforced ? ", and Windows stops any that would try" : ""}. Bolo and its helpers are ${report.processes} processes with ${report.local} connections among themselves.`;
     } else if (report.enforced) {
@@ -418,14 +491,17 @@ export function render(container) {
     drawNetwork();
     drawPermissions();
   }, 5000);
-  const stop = watch("status", () => {
-    // Redrawing would interrupt someone who is choosing or typing.
-    if (!container.contains(document.activeElement) || document.activeElement === container) {
-      draw();
-    }
-  });
+  const stops = [
+    watch("status", () => {
+      // Redrawing would interrupt someone who is choosing or typing.
+      if (!container.contains(document.activeElement) || document.activeElement === container) {
+        draw();
+      }
+    }),
+    watch("update", drawVersion),
+  ];
   return () => {
     clearInterval(timer);
-    stop();
+    stops.forEach((stop) => stop());
   };
 }

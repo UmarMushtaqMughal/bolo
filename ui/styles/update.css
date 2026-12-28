@@ -1,0 +1,73 @@
+/* The question whether to install a new version. */
+
+.offer {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 14px;
+  height: 100vh;
+  padding: 18px 22px 20px;
+}
+
+.offer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.offer-head .mark {
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.offer-head span {
+  pointer-events: none;
+}
+
+.offer-head .icon-button {
+  margin-inline-start: auto;
+  margin-inline-end: -8px;
+}
+
+.offer h1 {
+  font-size: 23px;
+}
+
+.offer-text p {
+  margin-top: 5px;
+  color: var(--ink-soft);
+}
+
+.offer .sheet {
+  min-height: 0;
+  padding: 15px 17px;
+  overflow: auto;
+  outline-offset: -2px;
+  scrollbar-color: var(--edge) transparent;
+  scrollbar-width: thin;
+}
+
+.offer-foot {
+  display: grid;
+  gap: 12px;
+}
+
+.offer-foot .problem {
+  color: var(--alert);
+}
+
+.offer-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.offer-buttons .link {
+  margin-inline-end: auto;
+  color: var(--ink-soft);
+}
+
+.offer-buttons .button {
+  min-height: 38px;
+}

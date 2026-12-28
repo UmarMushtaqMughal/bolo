@@ -13,6 +13,7 @@ bolo-engine.workspace = true
 flate2 = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1"
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

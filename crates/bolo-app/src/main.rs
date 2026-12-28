@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod downloads;
 mod glass;
 mod meetings;
 mod state;
 mod tray;
+mod updates;
 mod windows;
 
 use std::sync::Arc;
@@ -29,7 +31,9 @@ fn main() {
         );
         return;
     }
-    let hidden = std::env::args().any(|argument| argument == "--hidden");
+    let has_argument = |wanted: &str| std::env::args().any(|argument| argument == wanted);
+    let hidden = has_argument("--hidden") || bolo_platform::package::started_with_system();
+    let is_new = has_argument(updates::UPDATED);
     let app = tauri::Builder::default()
         // Must be the first plugin: a second start only shows the window.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -46,6 +50,9 @@ fn main() {
             start_hotkeys(&state);
             state.watch_for_administrators();
             state.load_in_background();
+            updates::finish(&state, is_new);
+            downloads::renew_engines(&state);
+            updates::watch(&state);
             Ok(())
         })
         .build(context);

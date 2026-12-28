@@ -9,9 +9,10 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// In order: the `BOLO_DATA_DIR` variable, a `data` folder next to the
+    /// In order: the `BOLO_DATA_DIR` variable, the folder that `package` got from
+    /// the system when Bolo is installed as one, a `data` folder next to the
     /// program (a portable install), or the usual per-user folder.
-    pub fn discover() -> Self {
+    pub fn discover(package: Option<PathBuf>) -> Self {
         let explicit = env::var_os("BOLO_DATA_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
@@ -19,7 +20,7 @@ impl Paths {
             let folder = env::current_exe().ok()?.parent()?.join("data");
             folder.is_dir().then_some(folder)
         };
-        Self::at(explicit.or_else(portable).unwrap_or_else(per_user))
+        Self::at(explicit.or(package).or_else(portable).unwrap_or_else(per_user))
     }
 
     /// Helper processes are started with this path, so it must not depend on
@@ -37,6 +38,10 @@ impl Paths {
 
     pub fn config(&self) -> PathBuf {
         self.root.join("config.json")
+    }
+
+    pub fn memory(&self) -> PathBuf {
+        self.root.join("memory.json")
     }
 
     pub fn history(&self) -> PathBuf {
@@ -62,6 +67,11 @@ impl Paths {
 
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
+    }
+
+    /// New versions of Bolo that wait to be installed.
+    pub fn updates(&self) -> PathBuf {
+        self.root.join("updates")
     }
 }
 

@@ -1,5 +1,5 @@
 import { call } from "../bridge.js";
-import { fill, h, icon, length, toast } from "../dom.js";
+import { fill, h, icon, length, megabytes, toast } from "../dom.js";
 import { createMark } from "../mark.js";
 import { shortcutButton } from "../shortcut.js";
 import { restartAsAdministrator, saveConfig, state, watch } from "../store.js";
@@ -24,6 +24,7 @@ export function render(container, { open }) {
   );
   const modes = h("div", { class: "chips", role: "radiogroup", "aria-label": "Mode" });
   const notes = h("div", { class: "notes" });
+  const arriving = h("p", {});
   const result = h("section", { class: "sheet result" });
   const summary = h("p", { class: "summary" });
 
@@ -89,11 +90,24 @@ export function render(container, { open }) {
     );
   }
 
+  function drawArriving() {
+    const download = state.install;
+    if (!download) {
+      return;
+    }
+    const isLanguage = state.models.some((model) => model.id === download.wanted && model.role === "language");
+    arriving.textContent = `Still downloading ${download.name}, ${megabytes(download.received)} of ${megabytes(download.total)}. ${
+      isLanguage ? "Until it is there, you get your exact words." : ""
+    }`;
+  }
+
   /** Why something does not work, or not as fast as usual. */
   function drawNotes() {
     const program = state.out_of_reach;
+    drawArriving();
     fill(
       notes,
+      state.install && arriving,
       program &&
         h(
           "p",
@@ -197,6 +211,8 @@ export function render(container, { open }) {
     watch("preview", () => BUSY.includes(state.dictation.stage) && drawStage()),
     watch("level", (level) => mark.setLevel(level)),
     watch("out-of-reach", drawNotes),
+    // Several times a second, so the buttons next to it stay where they are.
+    watch("install", () => (Boolean(state.install) === notes.contains(arriving) ? drawArriving() : drawNotes())),
     watch("status", drawNotes),
     watch("config", () => {
       drawModes();

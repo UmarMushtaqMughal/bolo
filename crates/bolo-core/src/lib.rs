@@ -10,6 +10,7 @@ pub mod hardware;
 pub mod history;
 mod language;
 pub mod llm;
+pub mod memory;
 pub mod modes;
 pub mod net;
 pub mod notes;
@@ -20,6 +21,7 @@ mod repair;
 pub mod rewrite;
 #[cfg(test)]
 mod testing;
+pub mod update;
 pub mod vocabulary;
 
 pub use bolo_engine as engine;

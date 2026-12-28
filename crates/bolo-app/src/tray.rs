@@ -11,7 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 use crate::state::AppState;
-use crate::windows;
+use crate::{updates, windows};
 
 const ID: &str = "bolo";
 const MODE: &str = "mode:";
@@ -19,12 +19,17 @@ const MODE: &str = "mode:";
 pub fn create(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
     let config = state.config();
     let mut builder = TrayIconBuilder::with_id(ID)
-        .menu(&menu(app, &config)?)
+        .menu(&menu(app, &config, None)?)
         .show_menu_on_left_click(false)
         .tooltip(tooltip(&config))
         .on_menu_event(|app, event| {
             let state = app.state::<Arc<AppState>>();
             match event.id().as_ref() {
+                "update" => {
+                    // A window cannot be made while a menu is being handled.
+                    let state = Arc::clone(&state);
+                    std::thread::spawn(move || windows::show_update(&state, true));
+                }
                 "dictate" => state.dictation().toggle(),
                 "open" => windows::show_main(app),
                 "quit" => app.exit(0),
@@ -65,7 +70,8 @@ fn tooltip(config: &Config) -> String {
     )
 }
 
-fn menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry>> {
+/// `update` is a new version that waits to be installed.
+fn menu(app: &AppHandle, config: &Config, update: Option<&str>) -> tauri::Result<Menu<tauri::Wry>> {
     let modes = Submenu::new(app, "Mode", true)?;
     for mode in &config.modes {
         modes.append(&CheckMenuItem::with_id(
@@ -77,25 +83,34 @@ fn menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry>> {
             None::<&str>,
         )?)?;
     }
-    Menu::with_items(
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "dictate", "Start or stop dictation", true, None::<&str>)?,
+            &item("open", "Open Bolo")?,
+            &item("dictate", "Start or stop dictation")?,
             &modes,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "open", "Open Bolo", true, None::<&str>)?,
-            &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
+            &item("quit", "Quit Bolo")?,
         ],
-    )
+    )?;
+    if let Some(version) = update {
+        menu.prepend_items(&[
+            &item("update", &format!("Install Bolo {version}…"))?,
+            &PredefinedMenuItem::separator(app)?,
+        ])?;
+    }
+    Ok(menu)
 }
 
-/// Show changed modes or shortcuts.
-pub fn refresh(app: &AppHandle, config: &Config) {
-    if let Some(tray) = app.tray_by_id(ID) {
-        if let Ok(menu) = menu(app, config) {
+/// Show changed modes or shortcuts, or a new version.
+pub fn refresh(state: &AppState) {
+    let config = state.config();
+    if let Some(tray) = state.app.tray_by_id(ID) {
+        if let Ok(menu) = menu(&state.app, &config, updates::on_offer(state).as_deref()) {
             let _ = tray.set_menu(Some(menu));
         }
-        let _ = tray.set_tooltip(Some(tooltip(config)));
+        let _ = tray.set_tooltip(Some(tooltip(&config)));
     }
 }
 

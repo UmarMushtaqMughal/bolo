@@ -84,6 +84,26 @@ pub fn with_requirements(item: Item) -> Result<Vec<Item>, DownloadError> {
     }
 }
 
+/// Engines that are there, but only in another version than this Bolo needs. It
+/// was updated, and getting them is part of that.
+pub fn outdated_engines(paths: &Paths) -> Vec<Item> {
+    [Component::Speech, Component::LanguageServer]
+        .into_iter()
+        .filter_map(catalog::engine)
+        .filter(|engine| engine.installed(paths).is_none() && !engine.other_versions(paths).is_empty())
+        .map(Item::Engine)
+        .collect()
+}
+
+/// Bytes to download before all of `items` are there.
+pub fn missing_bytes(items: &[Item], paths: &Paths) -> u64 {
+    items
+        .iter()
+        .filter(|item| !item.is_installed(paths))
+        .map(Item::bytes)
+        .sum()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InstallProgress {
     pub id: &'static str,
@@ -91,6 +111,9 @@ pub struct InstallProgress {
     pub received: u64,
     pub total: u64,
     pub bytes_per_second: u64,
+    /// Bytes of the files that were finished before this one.
+    #[serde(skip)]
+    pub finished: u64,
 }
 
 pub fn install(
@@ -99,6 +122,7 @@ pub fn install(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(InstallProgress),
 ) -> Result<(), DownloadError> {
+    let mut finished = 0;
     for item in items.iter().filter(|item| !item.is_installed(paths)) {
         let started = Instant::now();
         let mut first = None;
@@ -117,6 +141,7 @@ pub fn install(
                 total: progress.total,
                 bytes_per_second: ((progress.received - begin.min(progress.received)) as f64 / seconds)
                     as u64,
+                finished,
             });
         };
         match item {
@@ -127,6 +152,7 @@ pub fn install(
                 download::model(model, paths, cancel, &mut report)?;
             }
         }
+        finished += item.bytes();
     }
     Ok(())
 }
@@ -147,5 +173,26 @@ mod tests {
             ["speech-engine", catalog::VOICE_DETECTION, catalog::SPEECH_DEFAULT]
         );
         assert!(plan(Some("no-such-model"), None).is_err());
+    }
+
+    #[test]
+    fn only_engines_that_were_there_are_renewed() {
+        let Some(engine) = catalog::engine(Component::Speech) else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("bolo-setup-{}", std::process::id()));
+        let paths = Paths::at(&root);
+        let ids = || -> Vec<&str> { outdated_engines(&paths).iter().map(Item::id).collect() };
+        let create = |folder: std::path::PathBuf| std::fs::create_dir_all(folder).unwrap();
+        create(paths.engines());
+        assert!(ids().is_empty(), "nothing is downloaded without asking");
+        create(paths.engines().join("transcribe-0.0.1"));
+        create(paths.engines().join("something-else"));
+        assert_eq!(ids(), ["speech-engine"]);
+        assert_eq!(engine.other_versions(&paths).len(), 1);
+        create(engine.folder(&paths));
+        std::fs::write(engine.folder(&paths).join(bolo_engine::Engine::LIBRARY_NAME), "").unwrap();
+        assert!(ids().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

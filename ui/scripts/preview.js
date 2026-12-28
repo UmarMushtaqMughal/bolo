@@ -2,7 +2,8 @@
 // folder and open index.html. ?page=history opens a page, ?scene=setup shows the
 // first start, ?scene=recording a dictation, ?scene=trouble a program where the
 // key does nothing and a full graphics card, ?theme=light or dark the colours.
-// The program itself never loads this file.
+// update.html asks about a new version, with ?scene=stuck that cannot be
+// installed. The program itself never loads this file.
 
 const options = new URLSearchParams(location.search);
 const scene = options.get("scene") ?? "";
@@ -24,12 +25,12 @@ const mode = (id, name, description, kind, prompt = "", more = {}) => ({
 });
 
 const config = {
-  version: 1,
+  version: 2,
   hotkeys: { dictate: "RightCtrl", behavior: "hold", next_mode: "Ctrl+Shift+M", paste_last: "" },
   audio: { microphone: null, max_seconds: 600, auto_stop_silence_ms: 0, sounds: true },
   speech: {
     model: "",
-    language: "",
+    language: "auto",
     device: "auto",
     go_first: true,
     threads: 0,
@@ -61,6 +62,7 @@ const config = {
     start_hidden: false,
     start_with_system: false,
   },
+  updates: { automatic: true },
   active_mode: "clean",
   modes: [
     mode("raw", "Raw", "Exact words, no rewriting. Fastest.", "raw"),
@@ -104,6 +106,7 @@ const config = {
 };
 
 const isNew = scene === "setup";
+const ENGINES = { speech: 19e6, language: 31e6, speakers: 0 };
 const model = (id, role, name, summary, languages, license, bytes, memory, more = {}) => ({
   id,
   role,
@@ -114,19 +117,38 @@ const model = (id, role, name, summary, languages, license, bytes, memory, more 
   bytes,
   memory_mb: memory,
   commercial_use: !license.startsWith("Personal"),
+  takes_language: false,
   installed: false,
+  missing: more.installed ? 0 : bytes + ENGINES[role],
   recommended: false,
   ...more,
 });
 
 const models = [
   model("roman-urdu-turbo", "speech", "Roman Urdu Turbo", "Trained on Pakistani Urdu mixed with English. Writes Roman Urdu directly and handles plain English too.", "Roman Urdu, English, mixed", "Personal and non-commercial use", 619_628_288, 900, { installed: !isNew, recommended: true }),
+  model("roman-urdu-turbo-q4", "speech", "Roman Urdu Turbo, smaller", "The same model at a lower precision for computers with little memory.", "Roman Urdu, English, mixed", "Personal and non-commercial use", 536_069_888, 800),
+  model("roman-urdu-turbo-q8", "speech", "Roman Urdu Turbo, high precision", "The same model with less compression.", "Roman Urdu, English, mixed", "Personal and non-commercial use", 886_381_920, 1200),
   model("hinglish-apex", "speech", "Hinglish Apex", "Roman output with punctuation, trained on Hindi. The choice for commercial work; it misses some Urdu words.", "Roman Hindi/Urdu, English, mixed", "Apache 2.0", 574_041_195, 850),
-  model("whisper-turbo", "speech", "Whisper Large v3 Turbo", "OpenAI's general model for 100 languages. Writes Urdu in Urdu script.", "100 languages", "MIT", 619_628_096, 900),
+  model("whisper-turbo", "speech", "Whisper Large v3 Turbo", "OpenAI's general model for 100 languages. Writes Urdu in Urdu script.", "100 languages", "MIT", 619_628_096, 900, { takes_language: true }),
+  model("parakeet-v3", "speech", "Parakeet TDT 0.6B v3", "NVIDIA's fast model for English and other European languages. No Urdu.", "English and 24 European languages", "CC BY 4.0", 485_425_504, 700),
+  model("hinglish-swift", "speech", "Hinglish Swift", "A tiny Roman Hindi/Urdu model for old computers. Quick, but makes more mistakes.", "Roman Hindi/Urdu, English", "Apache 2.0", 84_961_984, 250),
   model("speakers", "speakers", "Speaker detection", "Tells the people in a meeting apart. Optional.", "", "OpenMDW 1.1", 108_664_384, 400),
   model("qwen3.5-2b", "language", "Qwen3.5 2B", "Fixes punctuation, casing and slips, and rewrites for email or chat. Light and reliable.", "", "Apache 2.0", 1_280_835_840, 1800, { installed: !isNew, recommended: true }),
   model("qwen3.5-0.8b", "language", "Qwen3.5 0.8B", "For computers with little memory. Good punctuation, but more of its rewrites are rejected.", "", "Apache 2.0", 532_517_120, 900),
+  model("qwen3.5-4b", "language", "Qwen3.5 4B", "Better at translation and meeting notes. Needs a GPU with 6 GB or some patience.", "", "Apache 2.0", 2_740_937_888, 3400),
 ];
+
+const RELEASE = {
+  version: "0.2.0",
+  notes:
+    "**Bolo keeps itself up to date, comes as a Windows package, and lets you choose its models.**\n\n- New versions: once a day Bolo asks GitHub whether there is one, gets it ready and shows you what is new. You choose: install it now, later, or skip that version. *Settings → Updates* switches this off.\n- First start: choose the speech model, the language model (or none) and speaker detection yourself. Those that suit your computer are selected already. You can dictate as soon as the speech model is there, while the rest is still on its way.\n- There is an MSIX installer. Bolo is then a normal Windows app that Windows installs, updates and removes completely.\n- Closing the window leaves Bolo next to the clock, and the first time it says so. *Quit Bolo* in the menu of its icon ends it. With *Start with Windows* it waits there without opening a window.\n- Whisper Large v3 Turbo finds out by itself which language you speak, or you name it in the settings. Before, it took everything for Urdu.",
+  published: "2026-12-28T09:12:00Z",
+  page: "https://github.com/therajpoots/bolo/releases/tag/v0.2.0",
+  bytes: 11_600_000,
+};
+let update = location.pathname.includes("update")
+  ? { supported: true, state: "ready", release: RELEASE, looked_ms: Date.now() }
+  : { supported: true, state: "idle", release: null, looked_ms: Date.now() - 5 * HOUR };
 
 let entries = [
   {
@@ -213,7 +235,7 @@ const MEETINGS = {
 };
 
 const snapshot = () => ({
-  version: "(preview)",
+  version: options.get("version") ?? "(preview)",
   config,
   hardware: {
     os: "Windows 11",
@@ -248,6 +270,7 @@ const snapshot = () => ({
   out_of_reach: scene === "trouble" ? "Taskmgr" : null,
   data_folder: "D:\\Bolo\\data",
   recommendation: { speech_model: "roman-urdu-turbo", language_model: "qwen3.5-2b", reason: "" },
+  update,
 });
 
 const handlers = new Map();
@@ -330,7 +353,7 @@ const commands = {
   microphones: () => [{ id: "array", name: "Microphone Array (Realtek)", is_default: true }],
   permissions: () => snapshot().permissions,
   backdrop: () => ({ native: true, picture: null, placement: null }),
-  network_report: () => ({ known: true, enforced: true, processes: 9, local: 3, outside: [], downloading: false }),
+  network_report: () => ({ known: true, enforced: true, processes: 9, local: 3, outside: [], errands: [] }),
   unfinished_meetings: () => [],
   default_mode: ({ id }) => config.modes.find((candidate) => candidate.id === id) ?? null,
   check_shortcut: ({ text }) => text,
@@ -340,22 +363,53 @@ const commands = {
     await pause(900);
     return { text: `${text[0].toUpperCase()}${text.slice(1)}.`, notice: "", rewrite_ms: 900 };
   },
-  async install_model({ id }) {
-    const wanted = models.find((candidate) => candidate.id === id);
-    for (let share = 0; share <= 1; share += 0.02) {
-      emit("install", {
-        state: "progress",
-        wanted: id,
-        id,
-        name: wanted.name,
-        received: wanted.bytes * share,
-        total: wanted.bytes,
-        bytes_per_second: 9e6,
-      });
-      await pause(60);
+  async install_models({ ids }) {
+    const wanted = ids.map((id) => models.find((candidate) => candidate.id === id));
+    const all = wanted.reduce((total, { missing }) => total + missing, 0);
+    let before = 0;
+    for (const next of wanted) {
+      for (let share = 0; share <= 1; share += 0.02) {
+        emit("install", {
+          state: "progress",
+          wanted: next.id,
+          id: next.id,
+          name: next.name,
+          received: next.bytes * share,
+          total: next.bytes,
+          bytes_per_second: 9e6,
+          all_received: before + next.bytes * share,
+          all_total: all,
+        });
+        await pause(90);
+      }
+      before += next.missing;
+      Object.assign(next, { installed: true, missing: 0 });
+      emit("install", { state: "installed", id: next.id });
+      await pause(300);
     }
-    wanted.installed = true;
-    emit("install", { state: "done", id });
+    emit("install", { state: "finished" });
+  },
+  update_status: () => update,
+  async look_for_update() {
+    const show = (change) => emit("update", (update = { ...update, ...change }));
+    show({ state: "looking" });
+    await pause(900);
+    for (let share = 0; share < 1; share += 0.1) {
+      show({ state: "fetching", share, release: RELEASE, looked_ms: Date.now() });
+      await pause(150);
+    }
+    show({ state: "ready" });
+  },
+  async answer_update({ answer }) {
+    if (answer !== "install") {
+      return;
+    }
+    emit("update", (update = { ...update, state: "installing" }));
+    await pause(2500);
+    emit("update", (update = { ...update, state: "ready" }));
+    if (scene === "stuck") {
+      throw "The files in D:\\Bolo could not be replaced: Access is denied.";
+    }
   },
 };
 

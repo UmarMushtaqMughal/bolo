@@ -67,10 +67,10 @@ pub fn choose_model(
         path: spec.path(paths),
         // Tuned models only work with the language they were tuned for. English
         // spoken to the Roman Urdu model still comes out as English.
-        language: spec.language.map(str::to_owned).or_else(|| match spec.id {
-            "parakeet-v3" => None,
-            _ => spoken(),
-        }),
+        language: spec
+            .language
+            .map(str::to_owned)
+            .or_else(|| spec.takes_language.then(spoken).flatten()),
         spec: Some(spec),
     };
 

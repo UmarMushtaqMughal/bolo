@@ -4,6 +4,7 @@
 //! Bolo hears no key and may not type, unless it runs as administrator too.
 
 use std::ffi::c_void;
+use std::path::PathBuf;
 
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -17,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowThreadProcessId, MessageBoxW, MB_ICONINFORMATION, MB_SETFOREGROUND, SW_SHOWNORMAL,
 };
 
-use super::ask_the_shell;
+use super::{ask_the_shell, jobs, package};
 use crate::{PlatformError, Result};
 
 /// Followed by the process that the new one takes over from.
@@ -76,7 +77,7 @@ unsafe fn is_elevated(process: HANDLE) -> Option<bool> {
 /// waits for the answer. The new process then waits for this one to end.
 pub fn start_as_administrator() -> Result<()> {
     let failed = |message: String| PlatformError::Other(message);
-    let program = std::env::current_exe().map_err(|error| failed(error.to_string()))?;
+    let program = this_program()?;
     let program = HSTRING::from(program.as_path());
     let arguments = HSTRING::from(format!("{REPLACE} {}", std::process::id()));
     // SAFETY: the strings outlive the call. The result is a number, not a handle.
@@ -90,6 +91,27 @@ pub fn start_as_administrator() -> Result<()> {
         Ok(())
     } else {
         Err(failed("Bolo still runs without administrator rights.".into()))
+    }
+}
+
+/// Start the program at this path again, which may be a newer version by now.
+/// This process must then quit; the new one waits for that.
+pub fn start_successor(arguments: &[&str]) -> Result<()> {
+    let process_id = std::process::id().to_string();
+    let arguments: Vec<String> = [REPLACE, &process_id]
+        .iter()
+        .chain(arguments)
+        .map(|argument| (*argument).to_owned())
+        .collect();
+    jobs::start_outside(&this_program()?, &arguments)
+        .map_err(|error| PlatformError::Other(format!("Bolo could not start again: {error}")))
+}
+
+/// Windows only starts the program of a package through the name it has given it.
+fn this_program() -> Result<PathBuf> {
+    match package::entrance() {
+        Some(entrance) => Ok(entrance),
+        None => std::env::current_exe().map_err(|error| PlatformError::Other(error.to_string())),
     }
 }
 

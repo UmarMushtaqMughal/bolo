@@ -1,5 +1,6 @@
 import { call, on } from "./bridge.js";
 import { h, icon, toast } from "./dom.js";
+import { dress, place } from "./glass.js";
 import { createMark } from "./mark.js";
 import { load, listen, state, watch } from "./store.js";
 import * as dictate from "./pages/dictate.js";
@@ -59,7 +60,7 @@ function drawNavigation() {
   const actions = [
     ["minimize", "Minimise", "minimize"],
     ["maximize", "Maximise", "maximize"],
-    ["hide", "Close (Bolo keeps listening for the shortcut)", "close"],
+    ["hide", "Close (Bolo keeps working next to the clock)", "close"],
   ];
   document.getElementById("window-buttons").replaceChildren(
     ...actions.map(([action, label, symbol]) =>
@@ -129,46 +130,6 @@ function drawStatus() {
   );
 }
 
-const wallpaper = document.getElementById("wallpaper");
-const systemIsDark = matchMedia("(prefers-color-scheme: dark)");
-let glassDrawnAt = 0;
-
-/** Keep the wallpaper where it is on the screen while the window moves. */
-function place({ x, y, width, height }) {
-  // It reaches a little over the edges, where blurring makes it fade.
-  const extra = 48;
-  wallpaper.style.width = `${width + 2 * extra}px`;
-  wallpaper.style.height = `${height + 2 * extra}px`;
-  wallpaper.style.transform = `translate(${-x - extra}px, ${-y - extra}px)`;
-}
-
-async function drawGlass() {
-  const { theme, glass } = state.config.interface;
-  glassDrawnAt = Date.now();
-  if (!glass) {
-    document.documentElement.dataset.glass = "off";
-    wallpaper.style.backgroundImage = "none";
-    return;
-  }
-  const dark = theme === "system" ? systemIsDark.matches : theme === "dark";
-  const { native, picture, placement } = await call("backdrop", { dark });
-  document.documentElement.dataset.glass = native ? "native" : "on";
-  wallpaper.style.backgroundImage = picture ? `url("${picture}")` : "none";
-  if (placement) {
-    place(placement);
-  }
-}
-
-function applyAppearance() {
-  const { theme } = state.config.interface;
-  if (theme === "system") {
-    delete document.documentElement.dataset.theme;
-  } else {
-    document.documentElement.dataset.theme = theme;
-  }
-  drawGlass();
-}
-
 function showProblems() {
   for (const problem of state.problems) {
     toast(problem, "problem");
@@ -177,12 +138,12 @@ function showProblems() {
 
 await load();
 listen();
-applyAppearance();
+dress(state.config.interface);
 document.getElementById("brand-mark").replaceWith(createMark(30).element);
 drawNavigation();
 drawStatus();
 watch("status", drawStatus);
-watch("config", applyAppearance);
+watch("config", () => dress(state.config.interface));
 watch("problems", showProblems);
 watch("level", (level) => document.documentElement.style.setProperty("--voice", level.toFixed(3)));
 watch("dictation", () => {
@@ -191,9 +152,6 @@ watch("dictation", () => {
     document.documentElement.style.setProperty("--voice", 0);
   }
 });
-systemIsDark.addEventListener("change", drawGlass);
-// The wallpaper may have changed while the window was in the background.
-window.addEventListener("focus", () => Date.now() - glassDrawnAt > 30_000 && drawGlass());
 on("placed", place);
 on("show-page", (id) => id !== current && open(id));
 on("drag", (over) => {
